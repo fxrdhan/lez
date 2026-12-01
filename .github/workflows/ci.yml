@@ -371,6 +371,9 @@ jobs:
             target: aarch64-unknown-linux-musl
           - os: macos-latest
             target: aarch64-apple-darwin
+          # Built, as proof that it still builds; nothing here runs it.
+          - os: macos-latest
+            target: aarch64-apple-ios
           - os: windows-latest
             target: x86_64-pc-windows-msvc
           - os: windows-latest
@@ -396,6 +399,12 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
           echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      # The cc crate builds the C in the binary, libgit2 and zlib, for the
+      # newest iOS the SDK knows unless it is told otherwise, and rustc links
+      # for the oldest one it supports: the two do not link. Both read this.
+      - name: Set the iOS deployment target
+        if: endsWith(matrix.target, '-apple-ios')
+        run: echo "IPHONEOS_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
       # Shared with Release-mode Tests, which restores it on main.
       - name: Rust Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

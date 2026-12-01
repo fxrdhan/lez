@@ -54,6 +54,7 @@ for each of these platforms, with their SHA-256 checksums in its notes:
 | Debian and Ubuntu, ARM64 | `lez_<version>-1_arm64.deb` |
 | macOS, Apple silicon | `lez_aarch64-apple-darwin.tar.gz` |
 | macOS, Intel | `lez_x86_64-apple-darwin.tar.gz` |
+| iOS, ARM64 (jailbroken) | `lez_aarch64-apple-ios.tar.gz` |
 | Windows, x86_64 | `lez_x86_64-pc-windows-msvc.zip` |
 | Windows, ARM64 | `lez_aarch64-pc-windows-msvc.zip` |
 
@@ -78,6 +79,23 @@ Elsewhere, prefer the `-gnu` binary. A static binary cannot load the system's
 NSS modules, so it reads user and group names from `/etc/passwd` and
 `/etc/group` alone: an owner known only through LDAP, SSSD or systemd-homed is
 listed by number. It is also the slower of the two on a large listing.
+
+#### The iOS binary
+
+`lez_aarch64-apple-ios.tar.gz` is for a terminal on a jailbroken iPhone or
+iPad, built for iOS 12.0 and later. It is not signed, and it has never been run
+on a device: what it is built from runs in the iOS simulator. Extended
+attributes, mount details and file flags are not read on iOS, so `-@`, `-M`
+and `-O` show none.
+
+To build it yourself, on a Mac with Xcode, give the deployment target. Without
+it the C libraries in the binary are built for a newer iOS than Rust links
+for, and the link fails:
+
+```bash
+rustup target add aarch64-apple-ios
+IPHONEOS_DEPLOYMENT_TARGET=12.0 cargo build --release --target aarch64-apple-ios
+```
 
 ### Windows
 
