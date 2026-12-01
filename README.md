@@ -118,7 +118,7 @@ Install from the official [fxrdhan tap](https://github.com/fxrdhan/homebrew-tap)
 brew install fxrdhan/tap/lez
 ```
 
-### Standalone Shell Installer (Linux & macOS)
+### Standalone Shell Installer (Linux, macOS & FreeBSD)
 
 Download and install the prebuilt binary to `~/.local/bin` in one step:
 
