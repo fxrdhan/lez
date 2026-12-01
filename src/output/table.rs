@@ -13,9 +13,9 @@ use std::sync::{Mutex, MutexGuard};
 use jiff::Timestamp;
 
 use log::debug;
-#[cfg(unix)]
-use uzers::UsersCache;
 
+#[cfg(unix)]
+use crate::fs::accounts::UsersCache;
 use crate::fs::feature::git::GitCache;
 use crate::fs::{File, fields as f};
 use crate::loc::{CodeContent, LocCounts};
@@ -628,7 +628,7 @@ impl<'a> Table<'a> {
         xattrs: bool,
         color_scale_info: Option<ColorScaleInformation>,
         cached_loc: &mut Option<Option<LocCounts>>,
-        #[cfg(unix)] users_cache: Option<&uzers::UsersCache>,
+        #[cfg(unix)] users_cache: Option<&UsersCache>,
     ) -> TextCell {
         match column {
             Column::Permissions => file.permissions_plus(xattrs).render(self.theme),

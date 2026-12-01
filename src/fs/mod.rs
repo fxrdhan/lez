@@ -7,6 +7,8 @@
 mod dir;
 pub use self::dir::{Dir, DotFilter, ReadDirOptions};
 
+#[cfg(unix)]
+pub mod accounts;
 #[cfg(feature = "inspect-archives")]
 pub mod archives;
 mod file;
