@@ -67,6 +67,13 @@ jobs:
               # coverage job runs devtools/coverage.sh.
               - 'powertest.yaml'
               - 'devtools/**'
+              # binstall_metadata reads the release workflow's targets, and
+              # install_script runs the installer and reads INSTALL.md.
+              - '.github/workflows/release.yml'
+              - 'packaging/**'
+              - 'INSTALL.md'
+              # Release Build cross-compiles FreeBSD with it.
+              - '.github/actions/**'
               # The lint job checks that the fuzz targets compile, and the
               # dependency graph against deny.toml.
               - 'fuzz/**'
