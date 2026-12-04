@@ -108,7 +108,7 @@ hyperfine --warmup 3 'lez --tree ~/.cargo/registry' 'eza --tree ~/.cargo/registr
 <h1>Installation</h1>
 </a>
 
-`lez` is available for macOS, Linux, and Windows. [INSTALL.md](INSTALL.md) covers every channel, plus shell completions and the man pages.
+`lez` is available for macOS, Linux, Windows and FreeBSD. [INSTALL.md](INSTALL.md) covers every channel, plus shell completions and the man pages.
 
 ### Homebrew (macOS & Linux)
 
@@ -118,7 +118,7 @@ Install from the official [fxrdhan tap](https://github.com/fxrdhan/homebrew-tap)
 brew install fxrdhan/tap/lez
 ```
 
-### Standalone Shell Installer (Linux & macOS)
+### Standalone Shell Installer (Linux, macOS & FreeBSD)
 
 Download and install the prebuilt binary to `~/.local/bin` in one step:
 

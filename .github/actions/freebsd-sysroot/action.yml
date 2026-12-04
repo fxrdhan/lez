@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 fxrdhan
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Lets cargo build a FreeBSD target on a Linux runner. GitHub has no FreeBSD
+# runner, and a FreeBSD virtual machine on one runs ARM64 emulated, too slow
+# to build in, so both FreeBSD targets are cross-compiled the same way.
+#
+# clang compiles the C in the crate (libgit2, and the test for zlib) and
+# links the binary with lld, both against the libraries and headers of
+# FreeBSD 14.0's base system. That is the first release of the oldest major
+# release still supported: a binary linked against it asks for nothing a
+# later 14.x or 15.x lacks.
+#
+# Only the FreeBSD archive still serves 14.0, and slowly to these runners:
+# 200 MB took 41 minutes once. The checked archive is cached, under its
+# checksum, so it is fetched only when no run has kept it in the last week.
+name: FreeBSD sysroot
+description: Point cargo and the cc crate at clang, lld and FreeBSD 14.0's base system.
+inputs:
+  target:
+    description: The Rust target, x86_64-unknown-freebsd or aarch64-unknown-freebsd.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install clang, lld and llvm-ar
+      shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm
+    # The checksums are the ones the release's MANIFEST gives base.txz.
+    - name: Pick the base system
+      id: base
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        case "$TARGET" in
+          x86_64-unknown-freebsd)
+            dist=amd64
+            sha256=05a7c268aa4bdc5eb178f4611875acaaee5b210b7b57ecc2445345ac839b7cb8
+            ;;
+          aarch64-unknown-freebsd)
+            dist=arm64/aarch64
+            sha256=fe89e6afbe52b84a9f888219b290878e8874e56bba515bb7a42ab8d3e28dd8b1
+            ;;
+          *)
+            echo "::error::No FreeBSD base system is set up for ${TARGET}."
+            exit 1
+            ;;
+        esac
+        {
+          echo "url=https://archive.freebsd.org/old-releases/${dist}/14.0-RELEASE/base.txz"
+          echo "sha256=${sha256}"
+          echo "path=${RUNNER_TEMP}/freebsd-base-${TARGET}.txz"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore the base system
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.base.outputs.path }}
+        key: freebsd-14.0-base-${{ steps.base.outputs.sha256 }}
+    - name: Fetch the base system
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        URL: ${{ steps.base.outputs.url }}
+        BASE: ${{ steps.base.outputs.path }}
+      run: curl -fsSL --retry 3 -o "$BASE" "$URL"
+    - name: Unpack the base system and write the compiler driver
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        BASE: ${{ steps.base.outputs.path }}
+        SHA256: ${{ steps.base.outputs.sha256 }}
+      run: |
+        # Checked on every run, a cached copy too.
+        echo "${SHA256}  ${BASE}" | sha256sum -c -
+        sysroot="$RUNNER_TEMP/freebsd-sysroot"
+        mkdir -p "$sysroot"
+        tar -xJf "$BASE" -C "$sysroot" --warning=no-unknown-keyword \
+          ./lib ./usr/lib ./usr/include
+
+        # One driver for both: the C compiler the cc crate runs, and the
+        # linker rustc runs. It is a script rather than flags in RUSTFLAGS,
+        # which CI sets for itself and which would replace them.
+        driver="$RUNNER_TEMP/bin/${TARGET}-clang"
+        mkdir -p "$(dirname "$driver")"
+        printf '#!/bin/sh\nexec clang --target=%s14.0 --sysroot=%s -fuse-ld=lld -Qunused-arguments "$@"\n' \
+          "$TARGET" "$sysroot" > "$driver"
+        chmod +x "$driver"
+        var="${TARGET//-/_}"
+        {
+          echo "CC_${var}=${driver}"
+          echo "AR_${var}=llvm-ar"
+          echo "CARGO_TARGET_${var^^}_LINKER=${driver}"
+        } >> "$GITHUB_ENV"
