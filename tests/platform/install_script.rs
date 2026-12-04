@@ -274,6 +274,25 @@ fn a_musl_system_downloads_the_musl_binary() {
     }
 }
 
+/// FreeBSD takes the release's FreeBSD binary on either architecture, which
+/// `uname -m` calls `amd64` and `arm64` there.
+#[test]
+fn freebsd_downloads_the_freebsd_binary() {
+    for (arch, target) in [
+        ("amd64", "x86_64-unknown-freebsd"),
+        ("arm64", "aarch64-unknown-freebsd"),
+    ] {
+        let run = run_installer(Release::AsTheWorkflowBuilds, "FreeBSD", arch, true);
+        assert!(run.output.status.success(), "{arch}: {}", run.stderr());
+        let download = format!(
+            "curl https://github.com/fxrdhan/lez/releases/download/{TAG}/lez_{target}.tar.gz"
+        );
+        assert!(run.log.contains(&download), "{arch}: {}", run.log);
+        assert!(!run.ran_cargo(), "{arch}: {}", run.log);
+        assert_eq!(run.installed.as_deref(), Some(STAND_IN_LEZ), "{arch}");
+    }
+}
+
 /// Each platform the installer has a name for gets a binary from the release
 /// the workflow builds, under the name the installer asks for: with no Cargo
 /// to fall back on, it still installs. `INSTALL.md` lists the archive it took.
@@ -288,6 +307,8 @@ fn every_platform_the_installer_names_is_one_the_release_workflow_builds() {
         ("Linux", "aarch64", Libc::Musl),
         ("Darwin", "arm64", Libc::Glibc),
         ("Darwin", "x86_64", Libc::Glibc),
+        ("FreeBSD", "amd64", Libc::Glibc),
+        ("FreeBSD", "arm64", Libc::Glibc),
     ] {
         let run = run_installer_on(Release::AsTheWorkflowBuilds, os, arch, libc, false);
         assert!(
@@ -377,7 +398,7 @@ fn a_release_without_a_binary_and_no_cargo_says_how_to_install() {
 #[test]
 fn an_unknown_platform_is_refused() {
     for (os, arch, message) in [
-        ("FreeBSD", "x86_64", "Unsupported operating system: FreeBSD"),
+        ("NetBSD", "amd64", "Unsupported operating system: NetBSD"),
         ("Linux", "riscv64", "Unsupported CPU architecture: riscv64"),
     ] {
         let run = run_installer(Release::WithMusl, os, arch, true);

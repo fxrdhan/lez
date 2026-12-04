@@ -67,6 +67,13 @@ jobs:
               # coverage job runs devtools/coverage.sh.
               - 'powertest.yaml'
               - 'devtools/**'
+              # binstall_metadata reads the release workflow's targets, and
+              # install_script runs the installer and reads INSTALL.md.
+              - '.github/workflows/release.yml'
+              - 'packaging/**'
+              - 'INSTALL.md'
+              # Release Build cross-compiles FreeBSD with it.
+              - '.github/actions/**'
               # The lint job checks that the fuzz targets compile, and the
               # dependency graph against deny.toml.
               - 'fuzz/**'
@@ -375,6 +382,10 @@ jobs:
             target: x86_64-pc-windows-msvc
           - os: windows-latest
             target: aarch64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-freebsd
+          - os: ubuntu-latest
+            target: aarch64-unknown-freebsd
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -396,6 +407,11 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
           echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      - name: Set up the FreeBSD cross toolchain
+        if: endsWith(matrix.target, '-freebsd')
+        uses: ./.github/actions/freebsd-sysroot
+        with:
+          target: ${{ matrix.target }}
       # Shared with Release-mode Tests, which restores it on main.
       - name: Rust Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -404,6 +420,27 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }} --features git,inspect-archives
+      # Nothing else compiles the code for FreeBSD, so this build is where
+      # it is held to no warnings. The binary then lists the checkout in the
+      # views that reach the most of it: owners and groups, extended
+      # attributes and file flags, Git, the tree and JSON. It runs on the
+      # newest FreeBSD here, and on 14 in the release workflow.
+      - name: Run the FreeBSD binary on FreeBSD
+        if: endsWith(matrix.target, '-freebsd')
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: "15"
+          arch: ${{ startsWith(matrix.target, 'aarch64') && 'aarch64' || 'x86_64' }}
+          # A mount, so the target directory is not copied into the machine.
+          sync: nfs
+          run: |
+            set -e
+            freebsd-version
+            lez="target/${{ matrix.target }}/release/lez"
+            "$lez" --version
+            "$lez" -la@O --git --group .
+            "$lez" --tree --level=2 src
+            "$lez" --json --long Cargo.toml
   # The suite against the build users get: the release profile's
   # optimizations and LTO, on the toolchain and target Release Build uses.
   # Every other run of it is a debug build, where undefined behaviour in the

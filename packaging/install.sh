@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 fxrdhan
 # SPDX-License-Identifier: EUPL-1.2
 #
-# Standalone universal installer for lez (Linux & macOS)
+# Standalone universal installer for lez (Linux, macOS & FreeBSD)
 # Usage: curl -fsSL https://raw.githubusercontent.com/fxrdhan/lez/main/packaging/install.sh | bash
 
 set -euo pipefail
@@ -25,6 +25,7 @@ case "${OS}" in
         esac
         EXT="tar.gz" ;;
     Darwin*)    PLATFORM="apple-darwin"; EXT="tar.gz" ;;
+    FreeBSD*)   PLATFORM="unknown-freebsd"; EXT="tar.gz" ;;
     *)          echo "Error: Unsupported operating system: ${OS}" >&2; exit 1 ;;
 esac
 

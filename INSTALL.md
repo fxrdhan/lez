@@ -8,7 +8,7 @@ SPDX-License-Identifier: EUPL-1.2
 -->
 # Installation
 
-`lez` is available for macOS, Linux, and Windows across several installation channels.
+`lez` is available for macOS, Linux, Windows and FreeBSD across several installation channels.
 
 ### Homebrew (macOS & Linux)
 
@@ -24,7 +24,7 @@ Or install the latest development build from `main`:
 brew install --HEAD fxrdhan/tap/lez
 ```
 
-### Standalone Shell Installer (Linux & macOS)
+### Standalone Shell Installer (Linux, macOS & FreeBSD)
 
 Download and install the latest prebuilt binary to `~/.local/bin` in one step:
 
@@ -32,8 +32,9 @@ Download and install the latest prebuilt binary to `~/.local/bin` in one step:
 curl -fsSL https://raw.githubusercontent.com/fxrdhan/lez/main/packaging/install.sh | bash
 ```
 
-It downloads the release's prebuilt binary for Linux on x86_64 and ARM64 and for
-macOS on Apple silicon and Intel; to put it somewhere else, set `INSTALL_DIR`,
+It downloads the release's prebuilt binary for Linux on x86_64 and ARM64, for
+macOS on Apple silicon and Intel, and for FreeBSD on x86_64 and ARM64, where it
+needs `pkg install bash curl` first; to put it somewhere else, set `INSTALL_DIR`,
 as in `curl ... | INSTALL_DIR="$HOME/bin" bash`. On a Linux system whose C
 library is musl, such as Alpine, it takes the static musl binary. Where the
 release has no binary for the platform, it builds the same release with Cargo
@@ -56,6 +57,8 @@ for each of these platforms, with their SHA-256 checksums in its notes:
 | macOS, Intel | `lez_x86_64-apple-darwin.tar.gz` |
 | Windows, x86_64 | `lez_x86_64-pc-windows-msvc.zip` |
 | Windows, ARM64 | `lez_aarch64-pc-windows-msvc.zip` |
+| FreeBSD, x86_64 | `lez_x86_64-unknown-freebsd.tar.gz` |
+| FreeBSD, ARM64 | `lez_aarch64-unknown-freebsd.tar.gz` |
 
 Each archive holds the `lez` binary (`lez.exe` on Windows), to put in a
 directory on your `PATH`. The `.deb` also installs the man pages and the bash,
@@ -64,6 +67,10 @@ zsh and fish completions; on ARM64, it is the one ending in `_arm64.deb`:
 ```bash
 sudo apt install ./lez_<version>-1_amd64.deb
 ```
+
+The FreeBSD binaries are linked against FreeBSD 14.0, the first release of the
+oldest major release still supported. Releases carry them from the release
+after v0.30.0.
 
 The man pages and the completions for every shell are attached to each release
 as well, as `man-v<version>.tar.gz` and `completions-v<version>.tar.gz`.
