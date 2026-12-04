@@ -5,8 +5,8 @@
 // SPDX-FileCopyrightText: 2014 Benjamin Sago
 // SPDX-License-Identifier: MIT
 use nu_ansi_term::Style;
-use uzers::{Groups, Users};
 
+use crate::fs::accounts::{Groups, Users};
 use crate::fs::fields as f;
 use crate::fs::fields::User;
 use crate::output::cell::TextCell;
@@ -49,7 +49,7 @@ impl Render for Option<f::Group> {
         file_user: Option<User>,
         width: Option<usize>,
     ) -> TextCell {
-        use uzers::os::unix::GroupExt;
+        use crate::fs::accounts::GroupExt;
 
         let mut style = colours.not_yours();
 
@@ -135,15 +135,14 @@ pub trait Colours {
 #[allow(unused_results)]
 pub mod test {
     use super::{Colours, Render};
+    use crate::fs::accounts::mock::MockUsers;
+    use crate::fs::accounts::{Group, GroupExt, User};
     use crate::fs::fields as f;
     use crate::output::cell::TextCell;
     use crate::output::table::{GroupFormat, UserFormat};
 
     use nu_ansi_term::Color::*;
     use nu_ansi_term::Style;
-    use uzers::mock::MockUsers;
-    use uzers::os::unix::GroupExt;
-    use uzers::{Group, User};
 
     struct TestColours;
 

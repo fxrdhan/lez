@@ -6,8 +6,8 @@
 // SPDX-License-Identifier: MIT
 use nu_ansi_term::Style;
 use unicode_width::UnicodeWidthChar;
-use uzers::Users;
 
+use crate::fs::accounts::Users;
 use crate::fs::fields as f;
 use crate::output::cell::TextCell;
 use crate::output::table::UserFormat;
@@ -107,14 +107,14 @@ pub trait Colours {
 #[allow(unused_results)]
 pub mod test {
     use super::{Colours, Render, fit_name};
+    use crate::fs::accounts::User;
+    use crate::fs::accounts::mock::MockUsers;
     use crate::fs::fields as f;
     use crate::output::cell::TextCell;
     use crate::output::table::UserFormat;
 
     use nu_ansi_term::Color::*;
     use nu_ansi_term::Style;
-    use uzers::User;
-    use uzers::mock::MockUsers;
 
     struct TestColours;
 

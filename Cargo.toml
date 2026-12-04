@@ -148,7 +148,9 @@ default-features = false
 proc-mounts = "0.3"
 capctl = "0.2.4"
 
-[target.'cfg(unix)'.dependencies]
+# uzers 0.12.2 does not build for iOS; src/fs/accounts.rs asks the C library
+# there instead.
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 uzers = "0.12.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]

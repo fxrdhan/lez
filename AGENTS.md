@@ -190,7 +190,9 @@ Build with `--no-default-features` to drop Git and archive support.
 Platform-specific code:
 
 - Linux: `capctl`, `proc-mounts`, `FS_IOC_GETFLAGS` file flags, SELinux MCS translation.
-- macOS: `uzers`, `com.apple.*` xattrs, BSD file flags.
+- Unix: `uzers` for user and group names, through `src/fs/accounts.rs`, which asks the C library itself on iOS, where `uzers` does not build.
+- macOS: `com.apple.*` xattrs, BSD file flags.
+- iOS: `aarch64-apple-ios` builds with `IPHONEOS_DEPLOYMENT_TARGET` set, and CI builds it. Xattrs, mounts and file flags are gated on macOS and are off there.
 - Windows: `windows-sys` for the console and file attributes.
 
 Use `Path` and `PathBuf` methods instead of hardcoding `/` or `\`.
