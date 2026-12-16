@@ -58,7 +58,7 @@ Paired flags such as `--binary`/`--bytes` and `--blocks`/`--blocksize` use clap'
 | OS features | `src/fs/feature/`, `src/fs/mounts/` | Git status (`git2`), xattrs, mount points, Linux capabilities (`capctl`), Linux file flags, SELinux MCS translation. |
 | File info | `src/info/` | File type classification (`FileType::Data`, `FileType::Image`, and so on). |
 | Output | `src/output/` | Grid, details, tree, lines and JSON renderers, Nerd Font icons, symlink targets, OSC 8 hyperlinks, column formatting. |
-| Line counting | `src/loc/`, `src/output/code.rs` | Parallel line counter for 100+ languages (code, comments, blanks, Markdown code blocks). |
+| Line counting | `src/loc/`, `src/output/code.rs` | Parallel line counter for 55 languages (code, comments, blanks, Markdown code blocks). |
 | Theme | `src/theme/` | ANSI styles, `LS_COLORS`/`LEZ_COLORS` parsing, palette, git glyphs, quote styling. |
 
 ### Other top-level files
@@ -71,7 +71,7 @@ Paired flags such as `--binary`/`--bytes` and `--blocks`/`--blocksize` use clap'
 | `flake.nix` | Nix dev shell and CI build. |
 | `man/` | Pandoc sources for the man pages. |
 | `completions/` | Shell completions for bash, zsh, fish, nushell and PowerShell. |
-| `docs/` | Docs, the release notes guide (`RELEASE_NOTES.md`), and the upstream triage log. |
+| `docs/` | Docs (`OPTIONS.md`, `CONFIGURATION.md`, `BENCHMARKS.md`, `RELEASE_NOTES.md`), ADRs, and the upstream triage log. |
 | `tests/` | Integration tests, fixtures, snapshots and powertests (see [Testing](#testing)). |
 
 ## Development
@@ -124,7 +124,7 @@ Don't poll. This applies to builds, test runs, background processes and CI.
 2. Turn it into an option in `src/options/mod.rs` or the relevant submodule (`view.rs`, `filter.rs`, `dir_action.rs`).
 3. If it can be set from the config file, handle it in `src/options/file_config.rs` and add it to `docs/config.example.toml`.
 4. Wire it through `src/main.rs` into the code in `src/fs/` or `src/output/` that uses it.
-5. Document it in `README.md` and `man/lez.1.md`.
+5. Document it in `docs/OPTIONS.md` and `man/lez.1.md` (and highlight notable user-facing features in `README.md`).
 6. Update all five completion files under `completions/`, then regenerate the `eza` copies with `sed 's/lez/eza/g'`. `tests/cli_options/shell_completions.rs` checks that they match.
 7. Add integration tests under the right domain in `tests/`.
 

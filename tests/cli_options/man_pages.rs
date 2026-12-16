@@ -116,10 +116,10 @@ fn every_source_under_man_is_built() {
     }
 }
 
-/// Every flag `--help` lists is documented in the man page and the README,
+/// Every flag `--help` lists is documented in the man page and `docs/OPTIONS.md`,
 /// as a new flag must be. A mention counts only where the flag's name ends,
-/// so `--color-scale` does not stand in for `--color`. The README lacked
-/// the three Windows filters and `--percent-digits`.
+/// so `--color-scale` does not stand in for `--color`. The options list once
+/// lacked the three Windows filters and `--percent-digits`.
 #[test]
 fn every_flag_is_documented() {
     let flags: Vec<String> = lez::options::parser::get_command()
@@ -138,7 +138,7 @@ fn every_flag_is_documented() {
                     .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
             })
     };
-    for (page, before) in [("man/lez.1.md", "`"), ("README.md", "**")] {
+    for (page, before) in [("man/lez.1.md", "`"), ("docs/OPTIONS.md", "**")] {
         let text = workspace_file(page);
         let missing: Vec<&String> = flags
             .iter()

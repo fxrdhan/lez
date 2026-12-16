@@ -102,7 +102,7 @@ If your PR introduces a flag, you MUST follow the steps in
   regenerate their `eza` copies
 - Add documentation to the man page
 - Add your option to the help flag
-- Add your option to the README.md
+- Add your option to `docs/OPTIONS.md`
 - If it can be set from the configuration file, handle it in
   `src/options/file_config.rs` and add it to `docs/config.example.toml`
 - Add integration tests under the matching domain in `tests/`

@@ -32,7 +32,7 @@
   - [ ] Regenerated the `eza` copies with `sed 's/lez/eza/g'`
 - [ ] If it can be set from the configuration file: handled in `src/options/file_config.rs` and added to `docs/config.example.toml`
 - [ ] Updated man pages (`man/lez.1.md`)
-- [ ] Updated `README.md` and `--help` output
+- [ ] Updated `docs/OPTIONS.md` and `--help` output
 
 ## How Has This Been Tested?
 <!-- Describe the tests you ran (unit tests, integration tests, platform checks). -->
