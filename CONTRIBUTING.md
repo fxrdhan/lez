@@ -88,7 +88,9 @@ If you want more information on the tests please read [TESTING.md](TESTING.md).
 ## Creating a PR
 
 Branch off `dev` and open the pull request against `dev`; `main` only
-receives releases. Use the pull request template.
+receives releases. Use the pull request template. For user-facing changes, you
+may also add a bullet under `## [Unreleased]` in `CHANGELOG.md` following
+[docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 
 Please make sure that the thing you worked on... actually works. Make sure to
 also add how you ensured this in the PR description. Further, it's expected
