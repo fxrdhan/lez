@@ -71,7 +71,7 @@ Paired flags such as `--binary`/`--bytes` and `--blocks`/`--blocksize` use clap'
 | `flake.nix` | Nix dev shell and CI build. |
 | `man/` | Pandoc sources for the man pages. |
 | `completions/` | Shell completions for bash, zsh, fish, nushell and PowerShell. |
-| `docs/` | Docs and the upstream triage log. |
+| `docs/` | Docs, the release notes guide (`RELEASE_NOTES.md`), and the upstream triage log. |
 | `tests/` | Integration tests, fixtures, snapshots and powertests (see [Testing](#testing)). |
 
 ## Development
@@ -199,7 +199,7 @@ Use `Path` and `PathBuf` methods instead of hardcoding `/` or `\`.
 
 ### Branches, commits and PRs
 
-- Do all work on branches off `dev` and open PRs against `dev`. `main` only receives release merges (`release-v*` or `dev`) with a clean changelog and a version tag. A tag publishes only once CI, release-mode tests included, has passed on `main` for its commit.
+- Do all work on branches off `dev` and open PRs against `dev`. `main` only receives release merges (`release-v*` or `dev`) with a clean changelog (following [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md)) and a version tag. A tag publishes only once CI, release-mode tests included, has passed on `main` for its commit.
 - Write commit titles as Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:` and so on).
 - Keep commits atomic. Each fix or feature gets its own commit with its tests, and unrelated changes don't share a commit.
 - Keep history clean. If CI fails or you spot a typo, amend the commit that caused it and `git push --force-with-lease`.

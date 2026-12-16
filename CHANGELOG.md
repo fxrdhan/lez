@@ -8,6 +8,30 @@ SPDX-License-Identifier: EUPL-1.2
 -->
 # Changelog
 
+## [Unreleased]
+
+This release adds glob-based file inclusion, built-in shell completion output, lazy timezone loading, and prebuilt binaries for FreeBSD and iOS.
+
+### New Features
+
+- Added `--include-glob=GLOBS` to list only entries matching one or more pipe-separated glob patterns; directories stay listed so `-T` and `-R` reach matching files, and the filter applies to `--json` and `--code` as well ([eza#1471](https://github.com/eza-community/eza/issues/1471), [eza#1971](https://github.com/eza-community/eza/pull/1971), [#216](https://github.com/fxrdhan/lez/pull/216)).
+- Added `--completions=SHELL` to print bundled completion scripts for `bash`, `zsh`, `fish`, `nushell` (`nu`), and `powershell` (`pwsh`) directly to stdout ([eza#1779](https://github.com/eza-community/eza/issues/1779), [#212](https://github.com/fxrdhan/lez/pull/212)).
+- Added prebuilt release binaries for FreeBSD (`x86_64` and `aarch64`, linked against FreeBSD 14.0) and updated `packaging/install.sh` to detect and download them on FreeBSD ([eza#1999](https://github.com/eza-community/eza/issues/1999), [#221](https://github.com/fxrdhan/lez/pull/221)).
+- Added an unsigned `aarch64-apple-ios` release binary built for iOS 12.0+ terminals on jailbroken devices ([eza#1976](https://github.com/eza-community/eza/issues/1976), [#222](https://github.com/fxrdhan/lez/pull/222)).
+
+### Performance
+
+- Loaded the local timezone lazily only in views that render timestamps (such as `-l` and `--json`), cutting syscalls on a 500-file flat Linux listing from 228 to 110 and skipping `/usr/share/zoneinfo` walks on macOS ([#215](https://github.com/fxrdhan/lez/pull/215)).
+
+### Bug Fixes
+
+- Show `git add -N` (intent-to-add) files—including new files in colocated Jujutsu (`jj`) repositories—as new in the working tree (`-N`) matching `git status`, instead of reporting them as staged and modified (`NM` / `N-`) ([#217](https://github.com/fxrdhan/lez/pull/217)).
+- Fixed the Fish completion description for `--sort=created` so it refers to creation time rather than modified time ([eza#1990](https://github.com/eza-community/eza/issues/1990), [#211](https://github.com/fxrdhan/lez/pull/211)).
+
+### Maintenance
+
+- Added latest release and crates.io download badges to `README.md`, refreshed upstream triage notes, and updated dependencies and GitHub Actions pins ([#211](https://github.com/fxrdhan/lez/pull/211), [#213](https://github.com/fxrdhan/lez/pull/213), [#214](https://github.com/fxrdhan/lez/pull/214), [#218](https://github.com/fxrdhan/lez/pull/218)–[#220](https://github.com/fxrdhan/lez/pull/220), [#223](https://github.com/fxrdhan/lez/pull/223), [#225](https://github.com/fxrdhan/lez/pull/225)–[#229](https://github.com/fxrdhan/lez/pull/229)).
+
 ## [0.30.0] - 2026-11-19
 
 ### Behaviour Changes

@@ -180,6 +180,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       notes: ${{ steps.notes.outputs.notes }}
+      prev_version: ${{ steps.notes.outputs.prev_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -200,8 +201,18 @@ jobs:
             echo "::error file=CHANGELOG.md::CHANGELOG.md has no section for ${version}."
             exit 1
           fi
+          # The next `## [X.Y.Z]` section below this version is the previous
+          # release, used for the Full Changelog compare link on GitHub.
+          prev_version=$(awk -v head="## [${version}]" '
+            found && index($0, "## [") == 1 {
+              sub(/^## \[/, ""); sub(/\].*$/, ""); print; exit
+            }
+            index($0, head) == 1 { found = 1 }
+          ' CHANGELOG.md)
+          echo "Previous release: ${prev_version:-none}"
           cat NOTES.md
           {
+            echo "prev_version=${prev_version}"
             echo "notes<<EOF_NOTES"
             cat NOTES.md
             echo "EOF_NOTES"
@@ -286,15 +297,33 @@ jobs:
       - name: Write the release notes
         env:
           NOTES: ${{ needs.notes.outputs.notes }}
+          PREV_VERSION: ${{ needs.notes.outputs.prev_version }}
         run: |
           printf '%s\n' "${NOTES}" > NOTES.md
           {
             echo
-            echo "## Checksums"
+            echo "## Install / Upgrade"
             echo
+            echo '```sh'
+            echo 'brew install fxrdhan/tap/lez  # or: brew upgrade lez'
+            echo 'curl -fsSL https://raw.githubusercontent.com/fxrdhan/lez/main/packaging/install.sh | bash'
+            echo 'cargo binstall lez            # or: cargo install lez'
             echo '```'
+            echo
+            echo "See [INSTALL.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/INSTALL.md) for \`.deb\` packages, Nix, Windows, iOS, and shell completions."
+            if [ -n "${PREV_VERSION}" ]; then
+              echo
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/v${PREV_VERSION}...${GITHUB_REF_NAME}"
+            fi
+            echo
+            echo "<details>"
+            echo "<summary>SHA-256 Checksums</summary>"
+            echo
+            echo '```text'
             (cd dist && sha256sum ./*)
             echo '```'
+            echo
+            echo "</details>"
           } >> NOTES.md
       - name: Publish the release
         env:
