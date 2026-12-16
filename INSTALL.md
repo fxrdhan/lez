@@ -176,8 +176,8 @@ flake input and use its `packages.${system}.default` output.
 **Binary cache**
 
 CI builds `x86_64-linux` flake outputs and pushes them to a public
-[Cachix](https://www.cachix.org) cache (from `dev`, `main`, and pull requests),
-so `x86_64-linux` users can substitute prebuilt outputs instead of compiling
+[Cachix](https://www.cachix.org) cache (from `dev` and `main`), so
+`x86_64-linux` users can substitute prebuilt outputs instead of compiling
 from source. macOS (`aarch64-darwin`) and `aarch64-linux` are not currently
 cached and build locally:
 
