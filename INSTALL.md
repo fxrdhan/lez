@@ -70,8 +70,7 @@ sudo apt install ./lez_<version>-1_amd64.deb
 ```
 
 The FreeBSD binaries are linked against FreeBSD 14.0, the first release of the
-oldest major release still supported. Releases carry them from the release
-after v0.30.0.
+oldest major release still supported. Releases carry them starting with v0.31.0.
 
 The man pages and the completions for every shell are attached to each release
 as well, as `man-v<version>.tar.gz` and `completions-v<version>.tar.gz`.
