@@ -175,8 +175,11 @@ flake input and use its `packages.${system}.default` output.
 
 **Binary cache**
 
-Every commit on `main` is built in CI and pushed to a public [Cachix](https://www.cachix.org)
-cache, so you can substitute the build instead of compiling it:
+CI builds `x86_64-linux` flake outputs and pushes them to a public
+[Cachix](https://www.cachix.org) cache (from `dev` and `main`), so
+`x86_64-linux` users can substitute prebuilt outputs instead of compiling
+from source. macOS (`aarch64-darwin`) and `aarch64-linux` are not currently
+cached and build locally:
 
 ```bash
 cachix use lez

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 fxrdhan
 # SPDX-License-Identifier: EUPL-1.2
 name: CI
-# No paths-ignore for Markdown: the suite reads README.md and the man pages,
+# No paths-ignore for Markdown: the suite reads docs/OPTIONS.md and the man pages,
 # and REUSE checks every file, so a change to them alone has to run too. The
 # changes job below decides which jobs a pull request needs.
 on:
@@ -540,15 +540,17 @@ jobs:
         run: |
           echo 'user-agent = "lez-ci (https://github.com/fxrdhan/lez)"' >> ~/.curlrc
           sudo sh -c 'echo "user-agent = \"lez-ci (https://github.com/fxrdhan/lez)\"" >> /etc/curlrc' 2>/dev/null || true
-      # Activates once the repo variable CACHIX_CACHE and the secret
-      # CACHIX_AUTH_TOKEN are configured; skipped (plain cold build) before
-      # that. The action both pulls from and pushes to the cache.
+      # Activates once the repo variable CACHIX_CACHE is configured; skipped
+      # (plain cold build) before that. Pull requests only read from the cache;
+      # pushes run from dev and main alone (matching Swatinem/rust-cache above)
+      # so speculative PR builds do not churn the 5 GB free-tier storage.
       - name: Restore and push Nix store cache (Cachix)
         if: vars.CACHIX_CACHE != ''
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ${{ vars.CACHIX_CACHE }}
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+          skipPush: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
       - name: Nix Flake Check
         run: nix flake check -L
         env:
