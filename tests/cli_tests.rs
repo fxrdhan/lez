@@ -1,10 +1,10 @@
 mod common;
 
-/// Runs the cases matching `pattern`. Each case file sets
+/// Builds an isolated `trycmd` runner. Each case file sets
 /// `env.inherit = false`, so lez sees none of the environment the tests run
 /// in (`LS_COLORS`, `TZ`, `COLUMNS`, a `LEZ_*` setting, the user's config)
 /// beyond what is added here and in the case itself.
-fn run_isolated(pattern: &str) {
+fn isolated_cases() -> trycmd::TestCases {
     let cases = trycmd::TestCases::new();
     cases.env(
         "LEZ_CONFIG_DIR",
@@ -17,7 +17,12 @@ fn run_isolated(pattern: &str) {
             cases.env(name, value);
         }
     }
-    cases.case(pattern);
+    cases
+}
+
+/// Runs the cases matching `pattern` inside [`isolated_cases`].
+fn run_isolated(pattern: &str) {
+    isolated_cases().case(pattern);
 }
 
 #[test]
@@ -78,9 +83,28 @@ fn cli_powertest_tests() {
     run_isolated("tests/ptests/*.toml");
 }
 
+#[cfg(feature = "nix")]
+fn epoch_age() -> String {
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock predates the Unix epoch");
+    timeago::Formatter::new()
+        .ago("")
+        .convert(std::time::Duration::from_secs(elapsed.as_secs()))
+}
+
 #[test]
 #[cfg(feature = "nix")]
 fn cli_nix_generated_tests() {
     require_generated_fixture("nix");
-    run_isolated("tests/gen/*.toml");
+    let cases = isolated_cases();
+    // `devtools/dir-generator.sh` pins every top-level entry in `tests/test_dir`
+    // to 1970-01-01T00:00:00Z, so `long_time_style_relative_nix` advances by one
+    // year whenever `timeago`'s `12 * 2_628_003` s year rolls over (currently in
+    // mid-December, drifting a day earlier each leap year). Bind it dynamically
+    // instead of bumping the snapshot annually.
+    cases
+        .insert_var("[EPOCH_AGE]", epoch_age())
+        .expect("valid trycmd variable");
+    cases.case("tests/gen/*.toml");
 }

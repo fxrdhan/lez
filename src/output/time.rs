@@ -455,6 +455,7 @@ mod test {
             "2020-01-05"
         );
         assert_eq!(TimeFormat::Relative.format_in(&same_year, &ctx), "2 hours");
+        assert_eq!(TimeFormat::Relative.format_in(&old_year, &ctx), "6 years");
         assert_eq!(
             TimeFormat::RelativeRecent {
                 recent_window_days: Some(1)

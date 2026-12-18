@@ -118,6 +118,9 @@
     TRYCMD = "dump";
     postInstall = ''
       fd -e stdout -e stderr -H -t file -X sed -i 's/\/build\/source\//[CWD]\//g'
+      if [ -f dump/long_time_style_relative_nix.stdout ]; then
+        sed -i -E 's/[0-9]+ years/[EPOCH_AGE]/g' dump/long_time_style_relative_nix.stdout
+      fi
 
       cp dump $out -r
     '';
