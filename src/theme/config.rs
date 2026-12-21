@@ -886,6 +886,11 @@ pub struct UiStylesOverride {
     pub broken_path_overlay:  Option<StyleOverride>,  // bO
     pub capability:           Option<StyleOverride>,  // ca
     pub multi_hardlink:       Option<StyleOverride>,  // mh
+    pub setuid:               Option<StyleOverride>,
+    pub setgid:               Option<StyleOverride>,
+    pub sticky_other_writable: Option<StyleOverride>,
+    pub other_writable:       Option<StyleOverride>,
+    pub sticky:               Option<StyleOverride>,
 
     pub filenames: Option<HashMap<String, FileNameStyleOverride>>,
     pub extensions: Option<HashMap<String, FileNameStyleOverride>>,
@@ -929,6 +934,14 @@ impl FromOverride<UiStylesOverride> for UiStyles {
             missing_target: default.missing_target,
             capability: FromOverride::from(value.capability, default.capability),
             multi_hardlink: FromOverride::from(value.multi_hardlink, default.multi_hardlink),
+            setuid: FromOverride::from(value.setuid, default.setuid),
+            setgid: FromOverride::from(value.setgid, default.setgid),
+            sticky_other_writable: FromOverride::from(
+                value.sticky_other_writable,
+                default.sticky_other_writable,
+            ),
+            other_writable: FromOverride::from(value.other_writable, default.other_writable),
+            sticky: FromOverride::from(value.sticky, default.sticky),
 
             filenames: FromOverride::from(value.filenames, default.filenames),
             extensions: FromOverride::from(value.extensions, default.extensions),

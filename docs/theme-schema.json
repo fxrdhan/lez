@@ -546,6 +546,26 @@
             "description": "Regular files with more than one hard link (LS_COLORS `mh`)",
             "$ref": "#/$defs/style"
         },
+        "setuid": {
+            "description": "Setuid regular files (LS_COLORS `su`)",
+            "$ref": "#/$defs/style"
+        },
+        "setgid": {
+            "description": "Setgid regular files (LS_COLORS `sg`)",
+            "$ref": "#/$defs/style"
+        },
+        "sticky_other_writable": {
+            "description": "Sticky and other-writable directories (LS_COLORS `tw`)",
+            "$ref": "#/$defs/style"
+        },
+        "other_writable": {
+            "description": "Other-writable directories (LS_COLORS `ow`)",
+            "$ref": "#/$defs/style"
+        },
+        "sticky": {
+            "description": "Sticky directories (LS_COLORS `st`)",
+            "$ref": "#/$defs/style"
+        },
         "hidden_warning": {
             "description": "The `--warn-hidden` tally",
             "$ref": "#/$defs/style"

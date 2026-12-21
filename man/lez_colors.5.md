@@ -57,7 +57,7 @@ EXAMPLES
 LIST OF CODES
 =============
 
-`LS_COLORS` can use these twelve codes:
+`LS_COLORS` can use these seventeen codes:
 
 `di`
 : directories
@@ -94,6 +94,21 @@ LIST OF CODES
 
 `mh`
 : regular files with more than one hard link
+
+`su`
+: setuid regular files (`LS_COLORS` only; in `LEZ_COLORS`, `su` styles the permissions column)
+
+`sg`
+: setgid regular files (`LS_COLORS` only)
+
+`tw`
+: sticky and other-writable directories (`LS_COLORS` only; in `LEZ_COLORS`, `tw` styles the permissions column)
+
+`ow`
+: other-writable directories (`LS_COLORS` only)
+
+`st`
+: sticky directories (`LS_COLORS` only)
 
 Note: `ca` is unset by default, and only when it is set does lez ask the filesystem whether a file has capabilities — one extra syscall per file. As in GNU `ls`, an empty, `0` or `00` value for `ca`, `mh` or `mi` leaves it unset, so `ca=00`, which `dircolors` writes by default, costs nothing and a missing path under `mi=00` keeps the `or` colour. GNU `ls` stopped colouring these by default in coreutils 8.31 for the same reason. The attribute is Linux's alone; the code is accepted and ignored elsewhere.
 

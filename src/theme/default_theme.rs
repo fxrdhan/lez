@@ -134,6 +134,11 @@ impl Default for UiStyles {
             // file, which is why coreutils stopped doing it by default.
             capability: None,
             multi_hardlink: None,
+            setuid: None,
+            setgid: None,
+            sticky_other_writable: None,
+            other_writable: None,
+            sticky: None,
 
             filenames: None,
             extensions: None,

@@ -58,6 +58,11 @@ pub struct UiStyles {
     pub missing_target:       Option<Style>,  // mi
     pub capability:           Option<Style>,  // ca
     pub multi_hardlink:       Option<Style>,  // mh
+    pub setuid:               Option<Style>,  // LS_COLORS su
+    pub setgid:               Option<Style>,  // LS_COLORS sg
+    pub sticky_other_writable: Option<Style>, // LS_COLORS tw
+    pub other_writable:       Option<Style>,  // LS_COLORS ow
+    pub sticky:               Option<Style>,  // LS_COLORS st
 
     pub filenames: Option<HashMap<String, FileNameStyle>>,
     pub extensions: Option<HashMap<String, FileNameStyle>>,
@@ -120,7 +125,12 @@ field_accessors!(
     broken_symlink: Option<Style>,
     broken_path_overlay: Option<Style>,
     capability: Option<Style>,
-    multi_hardlink: Option<Style>
+    multi_hardlink: Option<Style>,
+    setuid: Option<Style>,
+    setgid: Option<Style>,
+    sticky_other_writable: Option<Style>,
+    other_writable: Option<Style>,
+    sticky: Option<Style>
 );
 
 /// How symbolic links should be coloured: with a fixed style, or by
@@ -674,6 +684,11 @@ impl UiStyles {
             broken_symlink: Some(Style::default()),
             capability: Some(Style::default()),
             multi_hardlink: Some(Style::default()),
+            setuid: None,
+            setgid: None,
+            sticky_other_writable: None,
+            other_writable: None,
+            sticky: None,
             broken_path_overlay: Some(Style::default()),
             missing_target: None,
 
@@ -772,9 +787,24 @@ impl UiStyles {
             "ca" => self.capability             = pair.to_optional_style(),  // CAPABILITY
             "mh" => self.multi_hardlink         = pair.to_optional_style(),  // MULTIHARDLINK
              _   => return false,
-             // Codes we don’t do anything with:
-             // DOOR, SETUID, SETGID,
-             // STICKY_OTHER_WRITABLE, OTHER_WRITABLE, STICKY
+             // Codes handled exclusively from LS_COLORS via `set_ls_only`
+             // because `su`/`tw` already map to permissions column codes in LEZ_COLORS.
+        }
+        true
+    }
+
+    /// Sets `LS_COLORS`-only security indicator keys that must not collide with
+    /// `LEZ_COLORS` permission column codes (`su` = `perms.special_user_file`,
+    /// `tw` = `perms.other_write`).
+    #[rustfmt::skip]
+    pub fn set_ls_only(&mut self, pair: &Pair<'_>) -> bool {
+        match pair.key {
+            "su" => self.setuid                = pair.to_optional_style(),  // SETUID
+            "sg" => self.setgid                = pair.to_optional_style(),  // SETGID
+            "tw" => self.sticky_other_writable = pair.to_optional_style(),  // STICKY_OTHER_WRITABLE
+            "ow" => self.other_writable        = pair.to_optional_style(),  // OTHER_WRITABLE
+            "st" => self.sticky                = pair.to_optional_style(),  // STICKY
+            _    => return false,
         }
         true
     }

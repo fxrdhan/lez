@@ -701,6 +701,30 @@ impl<'dir> File<'dir> {
         (md.permissions().mode() & bit) == bit
     }
 
+    #[cfg(unix)]
+    pub fn is_setuid(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::SETUID != 0)
+    }
+
+    #[cfg(unix)]
+    pub fn is_setgid(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::SETGID != 0)
+    }
+
+    #[cfg(unix)]
+    pub fn is_sticky(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::STICKY != 0)
+    }
+
+    #[cfg(unix)]
+    pub fn is_other_writable(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::OTHER_WRITE != 0)
+    }
+
     /// Windows edition: a regular file is “executable” when its extension
     /// matches one of the default Windows executable extensions
     /// (`.COM;.EXE;.BAT;.CMD`). Prefer [`Self::is_executable_file_with_pathext`]

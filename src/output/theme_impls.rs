@@ -226,6 +226,11 @@ impl FileNameColours for Theme {
     fn capability(&self)          -> Option<Style> { self.ui.capability }
     fn is_plain(&self)            -> bool { self.plain }
     fn multi_hardlink(&self)      -> Option<Style> { self.ui.multi_hardlink }
+    fn setuid(&self)              -> Option<Style> { self.ui.setuid }
+    fn setgid(&self)              -> Option<Style> { self.ui.setgid }
+    fn sticky_other_writable(&self) -> Option<Style> { self.ui.sticky_other_writable }
+    fn other_writable(&self)      -> Option<Style> { self.ui.other_writable }
+    fn sticky(&self)              -> Option<Style> { self.ui.sticky }
     fn btrfs_subvol(&self)        -> Style { self.ui.filekinds.unwrap_or_default().btrfs_subvol() }
     fn classify_char(&self)       -> Style { self.ui.punctuation() }
 

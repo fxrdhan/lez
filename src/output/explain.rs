@@ -84,6 +84,8 @@ impl Render<'_> {
                 None => file_type(file),
             },
             R::Capability => "`ca`, a file with capabilities".into(),
+            R::Setuid => "`su`, a setuid file".into(),
+            R::Setgid => "`sg`, a setgid file".into(),
             R::Executable => "`ex`, an executable file".into(),
             R::MultiHardlink => "`mh`, a file with more than one hard link".into(),
             R::RegularFile => {
@@ -93,6 +95,9 @@ impl Render<'_> {
                     "`fi`, a regular file".into()
                 }
             }
+            R::StickyOtherWritable => "`tw`, a sticky and other-writable directory".into(),
+            R::OtherWritable => "`ow`, an other-writable directory".into(),
+            R::Sticky => "`st`, a sticky directory".into(),
             R::MountPoint => "`mp`, a mount point".into(),
             R::BtrfsSubvolume => "`sv`, a Btrfs subvolume".into(),
             R::Directory => "`di`, a directory".into(),

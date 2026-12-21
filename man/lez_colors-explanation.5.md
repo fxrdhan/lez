@@ -189,6 +189,16 @@ capability:
 
 multi_hardlink:
 
+setuid:
+
+setgid:
+
+sticky_other_writable:
+
+other_writable:
+
+sticky:
+
 tags:
   none
   grey
