@@ -638,9 +638,7 @@ impl<'a> JsonFileObject<'a> {
                 &env.numeric,
             ),
             #[cfg(unix)]
-            Column::User => f
-                .user()
-                .render_json(&*env.lock_users(), self.options.user_format),
+            Column::User => f.user().render_json(env.users(), self.options.user_format),
             Column::GitStatus => Some(self.git_status(f).render_json()),
             #[cfg(unix)]
             Column::Blocksize => f.blocksize().render_json(
@@ -658,9 +656,7 @@ impl<'a> JsonFileObject<'a> {
             ),
             Column::FileFlags => f.flags().render_json(self.options.flags_format),
             #[cfg(unix)]
-            Column::Group => f
-                .group()
-                .render_json(&*env.lock_users(), self.options.user_format),
+            Column::Group => f.group().render_json(env.users(), self.options.user_format),
             #[cfg(unix)]
             Column::Inode => Some(f.inode().render_json()),
             #[cfg(unix)]

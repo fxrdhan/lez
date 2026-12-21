@@ -5,6 +5,7 @@
 // SPDX-FileCopyrightText: 2014 Benjamin Sago
 // SPDX-License-Identifier: MIT
 mod dir;
+pub(crate) use self::dir::type_worth_trusting;
 pub use self::dir::{Dir, DotFilter, ReadDirOptions};
 
 #[cfg(unix)]

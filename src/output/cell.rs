@@ -105,12 +105,24 @@ impl TextCell {
 
     /// Adds the given number of unstyled spaces after this cell.
     ///
-    /// This method allocates a `String` to hold the spaces.
+    /// Uses a static slice for common padding widths so table rendering does
+    /// not allocate a `String` per cell.
     pub fn add_spaces(&mut self, count: usize) {
+        const SPACES: &str = "                                ";
+        if count == 0 {
+            return;
+        }
         (*self.width) += count;
 
-        let spaces: String = " ".repeat(count);
-        self.contents.0.push(Style::default().paint(spaces));
+        if count <= SPACES.len() {
+            self.contents
+                .0
+                .push(Style::default().paint(&SPACES[..count]));
+        } else {
+            self.contents
+                .0
+                .push(Style::default().paint(" ".repeat(count)));
+        }
     }
 
     /// Adds the contents of another `ANSIString` to the end of this cell.
@@ -299,5 +311,23 @@ mod width_unit_test {
     fn addition_usize() {
         let cell = DisplayWidth::from("/usr/bin/");
         assert_eq!(*(cell + 8), 17);
+    }
+
+    #[test]
+    fn add_spaces_avoids_empty_and_handles_large_widths() {
+        let mut cell = super::TextCell::paint_str(nu_ansi_term::Style::default(), "a");
+        cell.add_spaces(0);
+        assert_eq!(cell.contents.len(), 1);
+        assert_eq!(*cell.width, 1);
+
+        cell.add_spaces(5);
+        assert_eq!(cell.contents.len(), 2);
+        assert_eq!(*cell.width, 6);
+        assert_eq!(cell.contents[1].as_str(), "     ");
+
+        cell.add_spaces(40);
+        assert_eq!(cell.contents.len(), 3);
+        assert_eq!(*cell.width, 46);
+        assert_eq!(cell.contents[2].as_str().len(), 40);
     }
 }

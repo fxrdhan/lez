@@ -173,6 +173,7 @@ pub struct Render<'a> {
 #[rustfmt::skip]
 struct Egg<'a> {
     table_row:   Option<TableRow>,
+    file_name:   Option<TextCell>,
     xattrs:      &'a [Attribute],
     acl_entries: Vec<String>,
     errors:      Vec<(io::Error, Option<PathBuf>)>,
@@ -404,6 +405,20 @@ impl<'a> Render<'a> {
                         walk.color_scale_info,
                     )
                 });
+                let file_name = if !(file.is_directory() && self.filter.flags.contains(&OnlyFiles))
+                {
+                    Some(
+                        self.file_style
+                            .for_file(file, self.theme)
+                            .use_symlink_targets()
+                            .with_mount_details(self.opts.mounts)
+                            .with_tags(self.opts.tags)
+                            .paint()
+                            .promote(),
+                    )
+                } else {
+                    None
+                };
 
                 let mut dir = None;
                 if let Some(r) = self.recurse
@@ -423,6 +438,7 @@ impl<'a> Render<'a> {
 
                 Egg {
                     table_row,
+                    file_name,
                     xattrs,
                     acl_entries,
                     errors,
@@ -432,6 +448,7 @@ impl<'a> Render<'a> {
             })
             .collect();
 
+        walk.rows.reserve(file_eggs.len());
         for (tree_params, egg) in depth.iterate_over(file_eggs.into_iter()) {
             let errors = egg.errors;
 
@@ -446,7 +463,7 @@ impl<'a> Render<'a> {
             // With --only-files, directories still get recursed into but are
             // not listed themselves; skipping before add_widths keeps the
             // table columns aligned.
-            if !(egg.file.is_directory() && self.filter.flags.contains(&OnlyFiles)) {
+            if let Some(file_name) = egg.file_name {
                 if let Some(s) = walk.summary.as_mut() {
                     s.record_file(egg.file);
                 }
@@ -454,15 +471,6 @@ impl<'a> Render<'a> {
                 if let (Some(t), Some(row)) = (walk.table.as_mut(), egg.table_row.as_ref()) {
                     t.add_widths(row);
                 }
-
-                let file_name = self
-                    .file_style
-                    .for_file(egg.file, self.theme)
-                    .use_symlink_targets()
-                    .with_mount_details(self.opts.mounts)
-                    .with_tags(self.opts.tags)
-                    .paint()
-                    .promote();
 
                 debug!("file_name {file_name:?}");
 

@@ -23,11 +23,12 @@ use crate::exits;
 use crate::fs::dir_action::DirAction;
 use crate::fs::feature::git::GitCache;
 use crate::fs::filter::{
-    FileFilterFlags::{OnlyDirs, OnlyFiles},
-    GitIgnore,
+    FileFilterFlags::{ListDirsFirst, ListDirsLast, ListDotfilesFirst, OnlyDirs, OnlyFiles},
+    GitIgnore, IgnoreCacheDir, SortField,
 };
+use crate::fs::hidden_count::WarnHiddenMode;
 use crate::fs::traversal::{AncestorSet, TraversalPolicy};
-use crate::fs::{Dir, File, FileOptions, shell_globs};
+use crate::fs::{Dir, DotFilter, File, FileOptions, shell_globs};
 use crate::options::Options;
 use crate::options::stdin::FilesInput;
 use crate::output::summary::Summary;
@@ -121,6 +122,11 @@ enum ListingMode<'a> {
     Explain(&'a explain::Options),
     Details(&'a details::Options),
     GridDetails(&'a grid_details::Options),
+}
+
+enum StreamError {
+    Io,
+    Write(io::Error),
 }
 
 /// The main application driver, generic over stdout (`W`) and stderr (`E`)
@@ -434,6 +440,17 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         let mut io_error_anywhere = false;
 
         for mut dir in dir_files {
+            if self.can_stream_dir() {
+                match self.stream_dir(&dir, &mut first, is_only_dir, &mut denied_dirs) {
+                    Ok(()) => continue,
+                    Err(StreamError::Io) => {
+                        io_error_anywhere = true;
+                        continue;
+                    }
+                    Err(StreamError::Write(e)) => return Err(e),
+                }
+            }
+
             let dir = match dir.read() {
                 Ok(dir) => dir,
                 Err(e) => {
@@ -569,6 +586,159 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         }
 
         Ok(exit_status)
+    }
+
+    /// Whether directory entries can be streamed directly from `read_dir` in
+    /// `O(1)` memory without buffering `Vec<Entry>` or `Vec<File>`.
+    fn can_stream_dir(&self) -> bool {
+        matches!(self.options.view.mode, Mode::Lines)
+            && self.theme.plain
+            && self.options.filter.sort_field == SortField::Unsorted
+            && !self.options.filter.is_reverse()
+            && !self
+                .options
+                .filter
+                .flags
+                .iter()
+                .any(|f| matches!(f, ListDirsFirst | ListDirsLast | ListDotfilesFirst))
+            && self.options.dir_action.recurse_options().is_none()
+            && self.options.filter.git_ignore == GitIgnore::Off
+            && self.options.filter.ignore_cachedir == IgnoreCacheDir::Off
+            && self.options.filter.warn_hidden == WarnHiddenMode::Never
+            && !self.options.view.summary
+            && !self.options.view.total_entries
+            && !matches!(self.options.filter.dot_filter, DotFilter::DotfilesAndDots)
+    }
+
+    fn write_dir_header(
+        &mut self,
+        dir_path: &Path,
+        first: &mut bool,
+        is_only_dir: bool,
+    ) -> io::Result<()> {
+        if *first {
+            *first = false;
+        } else {
+            writeln!(&mut self.writer)?;
+        }
+        if !is_only_dir {
+            let quote_style = self.options.view.file_style.quote_style;
+            let mut bits = Vec::new();
+            escape::escape_with_quote_style(
+                dir_path,
+                &mut bits,
+                Style::default(),
+                Style::default(),
+                self.theme.ui.quote(),
+                quote_style,
+            );
+            writeln!(&mut self.writer, "{}:", ANSIStrings(&bits))?;
+        }
+        Ok(())
+    }
+
+    fn stream_dir(
+        &mut self,
+        dir: &Dir,
+        first: &mut bool,
+        is_only_dir: bool,
+        denied_dirs: &mut Vec<PathBuf>,
+    ) -> Result<(), StreamError> {
+        let entries = match stdfs::read_dir(&dir.path) {
+            Ok(iter) => iter,
+            Err(e) => {
+                self.writer.flush().map_err(StreamError::Write)?;
+                if e.kind() == ErrorKind::PermissionDenied {
+                    let _ = writeln!(
+                        self.err_writer,
+                        "Permission denied: {} - code: {}",
+                        dir.path.display(),
+                        exits::PERMISSION_DENIED
+                    );
+                    denied_dirs.push(dir.path.clone());
+                    return Ok(());
+                }
+                let _ = writeln!(self.err_writer, "{}: {}", dir.path.display(), e);
+                return Err(StreamError::Io);
+            }
+        };
+
+        self.write_dir_header(&dir.path, first, is_only_dir)
+            .map_err(StreamError::Write)?;
+
+        let dot_filter = self.options.filter.dot_filter;
+        let show_dotfiles = dot_filter.shows_dotfiles();
+        let file_opts_base = FileOptions {
+            deref_links: self.options.view.deref_links,
+            total_size: self.options.view.total_size,
+            mime_read_contents: self.options.view.mime_read_contents,
+            filetype: None,
+            dot_filter: Some(dot_filter),
+        };
+
+        for entry in entries {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = writeln!(self.err_writer, "{}: {}", dir.path.display(), e);
+                    return Err(StreamError::Io);
+                }
+            };
+            let name_os = entry.file_name();
+            if !show_dotfiles && name_os.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let path = entry.path();
+            let filename = name_os.to_string_lossy().into_owned();
+            let file_type = crate::fs::type_worth_trusting(entry.file_type());
+            let file = File::with_options(
+                path,
+                dir,
+                filename,
+                FileOptions {
+                    filetype: file_type,
+                    ..file_opts_base
+                },
+            );
+
+            #[cfg(windows)]
+            if let Some(attrs) = file.attributes() {
+                if self.options.filter.no_system && attrs.system {
+                    continue;
+                }
+                if self.options.filter.no_hidden_attrib && attrs.hidden {
+                    continue;
+                }
+                if self.options.filter.no_hidden_links
+                    && attrs.reparse_point
+                    && (attrs.hidden || attrs.system)
+                {
+                    continue;
+                }
+                if !dot_filter.shows_windows_hidden() && attrs.hidden {
+                    continue;
+                }
+            }
+
+            if !self.options.filter.matches_single_child(
+                &file,
+                false,
+                self.options.view.follow_links,
+            ) {
+                continue;
+            }
+
+            let name_cell = self
+                .options
+                .view
+                .file_style
+                .for_file(&file, &self.theme)
+                .with_mount_details(false)
+                .paint();
+            writeln!(&mut self.writer, "{}", ANSIStrings(&name_cell))
+                .map_err(StreamError::Write)?;
+        }
+        Ok(())
     }
 
     /// Prints the list of files using whichever listing view is selected.

@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: 2023-2024 Christina Sørensen, eza contributors
 // SPDX-FileCopyrightText: 2014 Benjamin Sago
 // SPDX-License-Identifier: MIT
-use std::iter;
-
 use super::{PermissionsColours as Colours, PermissionsPlusRender};
 use crate::fs::fields as f;
 use crate::output::cell::{DisplayWidth, TextCell};
@@ -16,29 +14,80 @@ use nu_ansi_term::{AnsiString as ANSIString, Style};
 impl PermissionsPlusRender for Option<f::PermissionsPlus> {
     fn render<C: Colours + FiletypeColours>(&self, colours: &C) -> TextCell {
         if let Some(p) = self {
-            let mut chars = vec![p.file_type.render(colours, p.mount)];
-            let permissions = p.permissions;
-            chars.extend(Some(permissions).render(colours, p.file_type.is_regular_file()));
+            let mut parts: [(Style, &'static str); 12] = [(Style::default(), ""); 12];
+            let mut len = 0usize;
+
+            let ft = p.file_type.render(colours, p.mount);
+            parts[len] = (*ft.style_ref(), p.file_type.render_json(p.mount));
+            len += 1;
+
+            let perm = p.permissions;
+            let is_reg = p.file_type.is_regular_file();
+            let dash = colours.dash();
+            let bit = |set: bool, ch: &'static str, style: Style| {
+                if set { (style, ch) } else { (dash, "-") }
+            };
+            parts[len] = bit(perm.user_read, "r", colours.user_read());
+            len += 1;
+            parts[len] = bit(perm.user_write, "w", colours.user_write());
+            len += 1;
+            parts[len] = perm.user_execute_part(colours, is_reg);
+            len += 1;
+            parts[len] = bit(perm.group_read, "r", colours.group_read());
+            len += 1;
+            parts[len] = bit(perm.group_write, "w", colours.group_write());
+            len += 1;
+            parts[len] = perm.group_execute_part(colours);
+            len += 1;
+            parts[len] = bit(perm.other_read, "r", colours.other_read());
+            len += 1;
+            parts[len] = bit(perm.other_write, "w", colours.other_write());
+            len += 1;
+            parts[len] = perm.other_execute_part(colours);
+            len += 1;
 
             if p.xattrs {
-                chars.push(colours.attribute().paint("@"));
+                parts[len] = (colours.attribute(), "@");
+                len += 1;
             }
             if p.acl {
-                chars.push(colours.attribute().paint("+"));
+                parts[len] = (colours.attribute(), "+");
+                len += 1;
+            }
+
+            // Coalesce adjacent characters sharing the same style so plain or
+            // non-coloured listings hold a single String instead of 10-12.
+            let mut spans: Vec<ANSIString<'static>> = Vec::with_capacity(len);
+            let mut i = 0;
+            while i < len {
+                let style = parts[i].0;
+                let mut end = i + 1;
+                while end < len && parts[end].0 == style {
+                    end += 1;
+                }
+                if end == i + 1 {
+                    spans.push(style.paint(parts[i].1));
+                } else {
+                    let mut buf = String::with_capacity(end - i);
+                    for part in &parts[i..end] {
+                        buf.push_str(part.1);
+                    }
+                    spans.push(style.paint(buf));
+                }
+                i = end;
             }
 
             // As these are all ASCII characters, we can guarantee that they’re
             // all going to be one character wide, and don’t need to compute the
             // cell’s display width.
             TextCell {
-                width: DisplayWidth::from(chars.len()),
-                contents: chars.into(),
+                width: DisplayWidth::from(len),
+                contents: spans.into(),
             }
         } else {
-            let chars: Vec<_> = iter::repeat_n(colours.dash().paint("-"), 10).collect();
             TextCell {
-                width: DisplayWidth::from(chars.len()),
-                contents: chars.into(),
+                width: DisplayWidth::from(10),
+                contents: vec![colours.dash().paint("----------")].into(),
             }
         }
     }
@@ -62,11 +111,13 @@ impl PermissionsPlusRender for Option<f::PermissionsPlus> {
 }
 
 pub trait RenderPermissions {
+    #[cfg(test)]
     fn render<C: Colours>(&self, colours: &C, is_regular_file: bool) -> Vec<ANSIString<'static>>;
     fn render_json(&self, is_regular_file: bool) -> Vec<&'static str>;
 }
 
 impl RenderPermissions for Option<f::Permissions> {
+    #[cfg(test)]
     fn render<C: Colours>(&self, colours: &C, is_regular_file: bool) -> Vec<ANSIString<'static>> {
         match self {
             Some(p) => {
@@ -140,40 +191,62 @@ impl RenderPermissions for Option<f::Permissions> {
 }
 
 impl f::Permissions {
+    fn user_execute_part<C: Colours>(
+        &self,
+        colours: &C,
+        is_regular_file: bool,
+    ) -> (Style, &'static str) {
+        #[rustfmt::skip]
+        return match (self.user_execute, self.setuid, is_regular_file) {
+            (false, false, _)      => (colours.dash(), "-"),
+            (true,  false, false)  => (colours.user_execute_other(), "x"),
+            (true,  false, true)   => (colours.user_execute_file(), "x"),
+            (false, true,  _)      => (colours.special_other(), "S"),
+            (true,  true,  false)  => (colours.special_other(), "s"),
+            (true,  true,  true)   => (colours.special_user_file(), "s"),
+        };
+    }
+
+    fn group_execute_part<C: Colours>(&self, colours: &C) -> (Style, &'static str) {
+        #[rustfmt::skip]
+        return match (self.group_execute, self.setgid) {
+            (false, false)  => (colours.dash(), "-"),
+            (true,  false)  => (colours.group_execute(), "x"),
+            (false, true)   => (colours.special_other(), "S"),
+            (true,  true)   => (colours.special_other(), "s"),
+        };
+    }
+
+    fn other_execute_part<C: Colours>(&self, colours: &C) -> (Style, &'static str) {
+        #[rustfmt::skip]
+        return match (self.other_execute, self.sticky) {
+            (false, false)  => (colours.dash(), "-"),
+            (true,  false)  => (colours.other_execute(), "x"),
+            (false, true)   => (colours.special_other(), "T"),
+            (true,  true)   => (colours.special_other(), "t"),
+        };
+    }
+
+    #[cfg(test)]
     fn user_execute_bit<C: Colours>(
         &self,
         colours: &C,
         is_regular_file: bool,
     ) -> ANSIString<'static> {
-        #[rustfmt::skip]
-        return match (self.user_execute, self.setuid, is_regular_file) {
-            (false, false, _)      => colours.dash().paint("-"),
-            (true,  false, false)  => colours.user_execute_other().paint("x"),
-            (true,  false, true)   => colours.user_execute_file().paint("x"),
-            (false, true,  _)      => colours.special_other().paint("S"),
-            (true,  true,  false)  => colours.special_other().paint("s"),
-            (true,  true,  true)   => colours.special_user_file().paint("s"),
-        };
+        let (style, ch) = self.user_execute_part(colours, is_regular_file);
+        style.paint(ch)
     }
 
+    #[cfg(test)]
     fn group_execute_bit<C: Colours>(&self, colours: &C) -> ANSIString<'static> {
-        #[rustfmt::skip]
-        return match (self.group_execute, self.setgid) {
-            (false, false)  => colours.dash().paint("-"),
-            (true,  false)  => colours.group_execute().paint("x"),
-            (false, true)   => colours.special_other().paint("S"),
-            (true,  true)   => colours.special_other().paint("s"),
-        };
+        let (style, ch) = self.group_execute_part(colours);
+        style.paint(ch)
     }
 
+    #[cfg(test)]
     fn other_execute_bit<C: Colours>(&self, colours: &C) -> ANSIString<'static> {
-        #[rustfmt::skip]
-        return match (self.other_execute, self.sticky) {
-            (false, false)  => colours.dash().paint("-"),
-            (true,  false)  => colours.other_execute().paint("x"),
-            (false, true)   => colours.special_other().paint("T"),
-            (true,  true)   => colours.special_other().paint("t"),
-        };
+        let (style, ch) = self.other_execute_part(colours);
+        style.paint(ch)
     }
 }
 

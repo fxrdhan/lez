@@ -36,6 +36,8 @@ mod short_nix;
 mod size_digits;
 #[path = "output_formatting/smart_group.rs"]
 mod smart_group;
+#[path = "output_formatting/streaming_unsorted.rs"]
+mod streaming_unsorted;
 #[path = "output_formatting/summary_and_total.rs"]
 mod summary_and_total;
 #[path = "output_formatting/time_zone_loading.rs"]

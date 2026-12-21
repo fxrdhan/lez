@@ -478,7 +478,7 @@ impl DotFilter {
     }
     #[cfg(windows)]
     /// Whether this filter should reveal Windows hidden-attribute entries.
-    fn shows_windows_hidden(self) -> bool {
+    pub(crate) fn shows_windows_hidden(self) -> bool {
         cfg!(windows) && matches!(self, Self::Dotfiles | Self::DotfilesAndDots)
     }
     /// Whether this filter should add dot directories to a listing.
@@ -616,7 +616,7 @@ mod windows_tests {
 /// dropped, leaving `File` to stat the entry when it needs the answer. The
 /// extra stat only falls on FIFOs, sockets and device nodes, which are rare
 /// enough that the saving this is protecting stays intact.
-fn type_worth_trusting(file_type: io::Result<fs::FileType>) -> Option<fs::FileType> {
+pub(crate) fn type_worth_trusting(file_type: io::Result<fs::FileType>) -> Option<fs::FileType> {
     let file_type = file_type.ok()?;
     let ordinary = file_type.is_dir() || file_type.is_file() || file_type.is_symlink();
     ordinary.then_some(file_type)

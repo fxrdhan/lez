@@ -7,15 +7,13 @@
 use std::cmp::max;
 use std::ops::Deref;
 use std::sync::OnceLock;
-#[cfg(unix)]
-use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 
 use log::debug;
 
 #[cfg(unix)]
-use crate::fs::accounts::UsersCache;
+use crate::fs::accounts::ConcurrentUsersCache;
 use crate::fs::feature::git::GitCache;
 use crate::fs::feature::xattr::ExtendedHints;
 use crate::fs::{File, fields as f};
@@ -420,15 +418,14 @@ pub struct Environment {
 
     /// Mapping cache of user IDs to usernames.
     #[cfg(unix)]
-    pub users: Mutex<UsersCache>,
+    pub users: ConcurrentUsersCache,
 }
 
 impl Environment {
     #[cfg(unix)]
-    pub fn lock_users(&self) -> MutexGuard<'_, UsersCache> {
-        self.users
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    #[must_use]
+    pub fn users(&self) -> &ConcurrentUsersCache {
+        &self.users
     }
 
     /// Loads the number locale and an empty user cache from the host OS.
@@ -438,7 +435,7 @@ impl Environment {
         let numeric = crate::output::numbers::user_numeric();
 
         #[cfg(unix)]
-        let users = Mutex::new(UsersCache::new());
+        let users = ConcurrentUsersCache::new();
 
         Self {
             numeric,
@@ -460,7 +457,7 @@ impl Environment {
     #[must_use]
     pub fn for_tests(numeric: locale::Numeric, time: TimeContext) -> Self {
         #[cfg(unix)]
-        let users = Mutex::new(UsersCache::new());
+        let users = ConcurrentUsersCache::new();
 
         Self {
             numeric,
@@ -577,36 +574,12 @@ impl<'a> Table<'a> {
         hints: ExtendedHints,
         color_scale_info: Option<ColorScaleInformation>,
     ) -> Row {
-        #[cfg(unix)]
-        let users_guard =
-            if self.columns.contains(&Column::User) || self.columns.contains(&Column::Group) {
-                Some(self.env.lock_users())
-            } else {
-                None
-            };
-
         let mut cached_loc: Option<Option<LocCounts>> = None;
 
         let cells = self
             .columns
             .iter()
-            .map(|&c| {
-                #[cfg(unix)]
-                {
-                    self.display(
-                        file,
-                        c,
-                        hints,
-                        color_scale_info,
-                        &mut cached_loc,
-                        users_guard.as_deref(),
-                    )
-                }
-                #[cfg(not(unix))]
-                {
-                    self.display(file, c, hints, color_scale_info, &mut cached_loc)
-                }
-            })
+            .map(|&c| self.display(file, c, hints, color_scale_info, &mut cached_loc))
             .collect();
 
         Row { cells }
@@ -629,7 +602,6 @@ impl<'a> Table<'a> {
         hints: ExtendedHints,
         color_scale_info: Option<ColorScaleInformation>,
         cached_loc: &mut Option<Option<LocCounts>>,
-        #[cfg(unix)] users_cache: Option<&UsersCache>,
     ) -> TextCell {
         match column {
             Column::Permissions => file.permissions_plus(hints).render(self.theme),
@@ -680,23 +652,21 @@ impl<'a> Table<'a> {
                 &self.env.numeric,
             ),
             #[cfg(unix)]
-            Column::User => {
-                let users = users_cache.expect("users cache must be available for Column::User");
-                file.user()
-                    .render_within(self.theme, users, self.user_format, self.owner_width)
-            }
+            Column::User => file.user().render_within(
+                self.theme,
+                self.env.users(),
+                self.user_format,
+                self.owner_width,
+            ),
             #[cfg(unix)]
-            Column::Group => {
-                let users = users_cache.expect("users cache must be available for Column::Group");
-                file.group().render_within(
-                    self.theme,
-                    users,
-                    self.user_format,
-                    self.group_format,
-                    file.user(),
-                    self.owner_width,
-                )
-            }
+            Column::Group => file.group().render_within(
+                self.theme,
+                self.env.users(),
+                self.user_format,
+                self.group_format,
+                file.user(),
+                self.owner_width,
+            ),
             Column::SecurityContext => file.security_context().render(self.theme),
             Column::FileFlags => file
                 .flags()

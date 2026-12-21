@@ -17,6 +17,219 @@ pub use uzers::{Group, Groups, User, Users, UsersCache};
 #[cfg(target_os = "ios")]
 pub use self::native::{Group, GroupExt, Groups, User, Users, UsersCache};
 
+/// Thread-safe caching wrapper around [`UsersCache`] using a lock-free
+/// `OnceLock` for the current UID and `RwLock` read-fast-paths for user and
+/// group lookups, so Rayon worker threads do not serialize on a single mutex.
+pub struct ConcurrentUsersCache {
+    current_uid: std::sync::OnceLock<crate::fs::fields::uid_t>,
+    users: std::sync::RwLock<
+        std::collections::HashMap<crate::fs::fields::uid_t, Option<std::sync::Arc<User>>>,
+    >,
+    groups: std::sync::RwLock<
+        std::collections::HashMap<crate::fs::fields::gid_t, Option<std::sync::Arc<Group>>>,
+    >,
+    backend: std::sync::Mutex<UsersCache>,
+}
+
+// SAFETY: `UsersCache` contains `RefCell`/`Cell` inside `backend: Mutex<UsersCache>`,
+// and `Mutex` guarantees exclusive access to it across threads.
+unsafe impl Sync for ConcurrentUsersCache {}
+
+impl Default for ConcurrentUsersCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConcurrentUsersCache {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            current_uid: std::sync::OnceLock::new(),
+            users: std::sync::RwLock::new(std::collections::HashMap::new()),
+            groups: std::sync::RwLock::new(std::collections::HashMap::new()),
+            backend: std::sync::Mutex::new(UsersCache::new()),
+        }
+    }
+}
+
+impl Users for ConcurrentUsersCache {
+    fn get_user_by_uid(&self, uid: crate::fs::fields::uid_t) -> Option<std::sync::Arc<User>> {
+        if let Some(hit) = self
+            .users
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&uid)
+            .cloned()
+        {
+            return hit;
+        }
+        let looked_up = self
+            .backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_user_by_uid(uid);
+        self.users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(uid, looked_up.clone());
+        looked_up
+    }
+
+    fn get_current_uid(&self) -> crate::fs::fields::uid_t {
+        *self.current_uid.get_or_init(|| {
+            self.backend
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_current_uid()
+        })
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_user_by_name<S: AsRef<std::ffi::OsStr> + ?Sized>(
+        &self,
+        username: &S,
+    ) -> Option<std::sync::Arc<User>> {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_user_by_name(username)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_current_username(&self) -> Option<std::sync::Arc<std::ffi::OsStr>> {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_current_username()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_effective_uid(&self) -> crate::fs::fields::uid_t {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_effective_uid()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_effective_username(&self) -> Option<std::sync::Arc<std::ffi::OsStr>> {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_effective_username()
+    }
+}
+
+impl Groups for ConcurrentUsersCache {
+    fn get_group_by_gid(&self, gid: crate::fs::fields::gid_t) -> Option<std::sync::Arc<Group>> {
+        if let Some(hit) = self
+            .groups
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&gid)
+            .cloned()
+        {
+            return hit;
+        }
+        let looked_up = self
+            .backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_group_by_gid(gid);
+        self.groups
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(gid, looked_up.clone());
+        looked_up
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_group_by_name<S: AsRef<std::ffi::OsStr> + ?Sized>(
+        &self,
+        groupname: &S,
+    ) -> Option<std::sync::Arc<Group>> {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_group_by_name(groupname)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_current_gid(&self) -> crate::fs::fields::gid_t {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_current_gid()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_current_groupname(&self) -> Option<std::sync::Arc<std::ffi::OsStr>> {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_current_groupname()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_effective_gid(&self) -> crate::fs::fields::gid_t {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_effective_gid()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn get_effective_groupname(&self) -> Option<std::sync::Arc<std::ffi::OsStr>> {
+        self.backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_effective_groupname()
+    }
+}
+
+#[cfg(test)]
+mod concurrent_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_cache_returns_consistent_records_across_threads() {
+        let cache = std::sync::Arc::new(ConcurrentUsersCache::new());
+        let expected_uid = cache.get_current_uid();
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let c = std::sync::Arc::clone(&cache);
+                std::thread::spawn(move || {
+                    assert_eq!(c.get_current_uid(), expected_uid);
+                    let u1 = c.get_user_by_uid(expected_uid);
+                    let u2 = c.get_user_by_uid(expected_uid);
+                    assert_eq!(
+                        u1.as_ref().map(|u| (u.uid(), u.name().to_owned())),
+                        u2.as_ref().map(|u| (u.uid(), u.name().to_owned()))
+                    );
+                    let g1 = c.get_group_by_gid(0);
+                    let g2 = c.get_group_by_gid(0);
+                    assert_eq!(
+                        g1.as_ref().map(|g| (g.gid(), g.name().to_owned())),
+                        g2.as_ref().map(|g| (g.gid(), g.name().to_owned()))
+                    );
+                    assert_eq!(
+                        c.get_user_by_uid(3_999_999_999)
+                            .as_ref()
+                            .map(|u| (u.uid(), u.name().to_owned())),
+                        c.get_user_by_uid(3_999_999_999)
+                            .as_ref()
+                            .map(|u| (u.uid(), u.name().to_owned()))
+                    );
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("thread join");
+        }
+    }
+}
+
 /// A fixed set of users and groups, for tests.
 #[cfg(test)]
 pub mod mock {

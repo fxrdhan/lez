@@ -216,11 +216,8 @@ pub struct File<'dir> {
     /// An atomic tri-state byte (EMPTY_DIR_UNKNOWN, EMPTY_DIR_NO, EMPTY_DIR_YES).
     is_empty_dir: AtomicU8,
 
-    /// The extended attributes of this file.
-    extended_attributes: OnceLock<Vec<Attribute>>,
-
-    /// The absolute value of this path, used to look up mount points.
-    absolute_path: OnceLock<Option<PathBuf>>,
+    /// Lazily allocated cold caches so flat and unsorted listings keep `File` small.
+    extra: OnceLock<Box<FileExtra>>,
 
     /// Where this file can be found from the working directory, when that is
     /// not `path`.
@@ -228,17 +225,14 @@ pub struct File<'dir> {
     /// Only symlink targets set it: their `path` is the text of the link,
     /// which is relative to the link’s directory, so every filesystem query
     /// on them goes through here instead (see [`File::fs_path`]).
-    lookup_path: Option<PathBuf>,
+    lookup_path: Option<Box<PathBuf>>,
+}
 
-    /// The file at the end of this symlink’s chain.
-    ///
-    /// `--dereference` reads type, permissions, size, owner, links, inode and
-    /// timestamps from it, and `ln=target` its colour. Following the chain
-    /// costs a `readlink` and an `lstat` per hop, so it is followed once per
-    /// link rather than once per question.
+#[derive(Default)]
+struct FileExtra {
+    extended_attributes: OnceLock<Vec<Attribute>>,
+    absolute_path: OnceLock<Option<PathBuf>>,
     chain_end: OnceLock<Option<Box<File<'static>>>>,
-
-    /// The MIME type of this file.
     mimetype: OnceLock<Option<&'static str>>,
 }
 
@@ -349,11 +343,8 @@ impl<'dir> File<'dir> {
             metadata: OnceLock::new(),
             points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
             is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
-            extended_attributes: OnceLock::new(),
-            absolute_path: OnceLock::new(),
+            extra: OnceLock::new(),
             lookup_path: None,
-            chain_end: OnceLock::new(),
-            mimetype: OnceLock::new(),
         };
 
         if total_size {
@@ -394,12 +385,9 @@ impl<'dir> File<'dir> {
             metadata: OnceLock::new(),
             points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
             is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
-            absolute_path: OnceLock::new(),
+            extra: OnceLock::new(),
             lookup_path: None,
-            chain_end: OnceLock::new(),
-            extended_attributes: OnceLock::new(),
             filetype: OnceLock::new(),
-            mimetype: OnceLock::new(),
         };
 
         if total_size {
@@ -540,8 +528,12 @@ impl<'dir> File<'dir> {
             .as_ref()
     }
 
+    fn extra(&self) -> &FileExtra {
+        self.extra.get_or_init(|| Box::new(FileExtra::default()))
+    }
+
     pub fn mimetype(&self) -> Option<&'static str> {
-        *self.mimetype.get_or_init(|| {
+        *self.extra().mimetype.get_or_init(|| {
             if let Some(filetype) = self.filetype()
                 && filetype.is_file()
                 && self.mime_read_contents
@@ -569,7 +561,8 @@ impl<'dir> File<'dir> {
 
     /// Get the extended attributes of a file path on demand.
     pub fn extended_attributes(&self) -> &Vec<Attribute> {
-        self.extended_attributes
+        self.extra()
+            .extended_attributes
             .get_or_init(|| self.gather_extended_attributes())
     }
 
@@ -579,7 +572,7 @@ impl<'dir> File<'dir> {
         if !xattr::ENABLED {
             return false;
         }
-        if let Some(xattrs) = self.extended_attributes.get() {
+        if let Some(xattrs) = self.extra.get().and_then(|e| e.extended_attributes.get()) {
             return !xattrs.is_empty();
         }
         if self.deref_links {
@@ -595,7 +588,7 @@ impl<'dir> File<'dir> {
             return xattr::ExtendedHints::default();
         }
         #[cfg(target_os = "linux")]
-        if let Some(xattrs) = self.extended_attributes.get() {
+        if let Some(xattrs) = self.extra.get().and_then(|e| e.extended_attributes.get()) {
             let mut hints = xattr::ExtendedHints::default();
             for attr in xattrs {
                 if xattr::is_acl_xattr_name(&attr.name) {
@@ -878,7 +871,8 @@ impl<'dir> File<'dir> {
 
     /// Determine the full path resolving all symbolic links on demand.
     pub fn absolute_path(&self) -> Option<&PathBuf> {
-        self.absolute_path
+        self.extra()
+            .absolute_path
             .get_or_init(|| {
                 if self.is_link() && self.link_target().is_broken() {
                     // std::fs::canonicalize requires every component, the
@@ -998,8 +992,10 @@ impl<'dir> File<'dir> {
             Ok(metadata) => {
                 let ext = File::ext(&path);
                 let name = File::filename(&path);
-                let extended_attributes = OnceLock::new();
-                let absolute_path_cell = OnceLock::from(Some(absolute_path.clone()));
+                let extra = OnceLock::from(Box::new(FileExtra {
+                    absolute_path: OnceLock::from(Some(absolute_path.clone())),
+                    ..FileExtra::default()
+                }));
                 let file = File {
                     parent_dir: None,
                     path,
@@ -1011,14 +1007,11 @@ impl<'dir> File<'dir> {
                     deref_links: self.deref_links,
                     points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
                     is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
-                    extended_attributes,
-                    absolute_path: absolute_path_cell,
-                    lookup_path: Some(absolute_path),
-                    chain_end: OnceLock::new(),
+                    extra,
+                    lookup_path: Some(Box::new(absolute_path)),
                     recursive_size: RecursiveSize::None,
                     mime_read_contents: self.mime_read_contents,
                     dot_filter: self.dot_filter,
-                    mimetype: OnceLock::new(),
                 };
                 FileTarget::Ok(Box::new(file))
             }
@@ -1037,7 +1030,8 @@ impl<'dir> File<'dir> {
         if !self.is_link() {
             return None;
         }
-        self.chain_end
+        self.extra()
+            .chain_end
             .get_or_init(|| match self.link_target_recurse() {
                 FileTarget::Ok(target) => Some(target),
                 _ => None,
