@@ -23,6 +23,9 @@ impl PermissionsPlusRender for Option<f::PermissionsPlus> {
             if p.xattrs {
                 chars.push(colours.attribute().paint("@"));
             }
+            if p.acl {
+                chars.push(colours.attribute().paint("+"));
+            }
 
             // As these are all ASCII characters, we can guarantee that they’re
             // all going to be one character wide, and don’t need to compute the
@@ -48,6 +51,9 @@ impl PermissionsPlusRender for Option<f::PermissionsPlus> {
 
             if p.xattrs {
                 chars.push("@");
+            }
+            if p.acl {
+                chars.push("+");
             }
 
             chars.join("")
@@ -456,6 +462,7 @@ pub mod test {
             file_type: f::Type::Directory,
             permissions: perm,
             xattrs: false,
+            acl: false,
             mount: false,
         });
 
@@ -488,6 +495,7 @@ pub mod test {
             file_type: f::Type::Directory,
             permissions: perm,
             xattrs: false,
+            acl: false,
             mount: true,
         });
 
@@ -519,6 +527,7 @@ pub mod test {
             file_type: f::Type::Directory,
             permissions: perm,
             xattrs: true,
+            acl: false,
             mount: true,
         });
 
@@ -527,6 +536,44 @@ pub mod test {
         let s = format!("{:?}", rendered.contents);
         assert!(s.contains("\"D\""));
         assert!(s.contains("\"@\""));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn permissions_plus_with_acl_and_xattrs() {
+        let perm = f::Permissions {
+            user_read: true,
+            user_write: true,
+            user_execute: false,
+            setuid: false,
+            group_read: false,
+            group_write: false,
+            group_execute: false,
+            setgid: false,
+            other_read: false,
+            other_write: false,
+            other_execute: false,
+            sticky: false,
+        };
+        let acl_only = Some(f::PermissionsPlus {
+            file_type: f::Type::File,
+            permissions: perm,
+            xattrs: false,
+            acl: true,
+            mount: false,
+        });
+        assert_eq!(*acl_only.render(&TestColours).width, 11);
+        assert_eq!(acl_only.render_json(), Some(".rw-------+".to_string()));
+
+        let both = Some(f::PermissionsPlus {
+            file_type: f::Type::File,
+            permissions: perm,
+            xattrs: true,
+            acl: true,
+            mount: false,
+        });
+        assert_eq!(*both.render(&TestColours).width, 12);
+        assert_eq!(both.render_json(), Some(".rw-------@+".to_string()));
     }
 
     #[test]
@@ -550,12 +597,14 @@ pub mod test {
             file_type: f::Type::Directory,
             permissions: perm,
             xattrs: false,
+            acl: false,
             mount: false,
         });
         let mount_p = Some(f::PermissionsPlus {
             file_type: f::Type::Directory,
             permissions: perm,
             xattrs: false,
+            acl: false,
             mount: true,
         });
 

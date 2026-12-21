@@ -5,6 +5,8 @@
 
 mod common;
 
+#[path = "os_metadata/acl.rs"]
+mod acl;
 #[path = "os_metadata/file_flags.rs"]
 mod file_flags;
 #[path = "os_metadata/linux_capabilities.rs"]

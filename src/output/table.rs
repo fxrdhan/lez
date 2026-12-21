@@ -17,6 +17,7 @@ use log::debug;
 #[cfg(unix)]
 use crate::fs::accounts::UsersCache;
 use crate::fs::feature::git::GitCache;
+use crate::fs::feature::xattr::ExtendedHints;
 use crate::fs::{File, fields as f};
 use crate::loc::{CodeContent, LocCounts};
 use crate::output::cell::TextCell;
@@ -573,7 +574,7 @@ impl<'a> Table<'a> {
     pub fn row_for_file(
         &self,
         file: &File<'_>,
-        xattrs: bool,
+        hints: ExtendedHints,
         color_scale_info: Option<ColorScaleInformation>,
     ) -> Row {
         #[cfg(unix)]
@@ -595,7 +596,7 @@ impl<'a> Table<'a> {
                     self.display(
                         file,
                         c,
-                        xattrs,
+                        hints,
                         color_scale_info,
                         &mut cached_loc,
                         users_guard.as_deref(),
@@ -603,7 +604,7 @@ impl<'a> Table<'a> {
                 }
                 #[cfg(not(unix))]
                 {
-                    self.display(file, c, xattrs, color_scale_info, &mut cached_loc)
+                    self.display(file, c, hints, color_scale_info, &mut cached_loc)
                 }
             })
             .collect();
@@ -625,13 +626,13 @@ impl<'a> Table<'a> {
         &self,
         file: &File<'_>,
         column: Column,
-        xattrs: bool,
+        hints: ExtendedHints,
         color_scale_info: Option<ColorScaleInformation>,
         cached_loc: &mut Option<Option<LocCounts>>,
         #[cfg(unix)] users_cache: Option<&UsersCache>,
     ) -> TextCell {
         match column {
-            Column::Permissions => file.permissions_plus(xattrs).render(self.theme),
+            Column::Permissions => file.permissions_plus(hints).render(self.theme),
             Column::FileSize => file.size().render(
                 self.theme,
                 self.size_format,
@@ -903,8 +904,8 @@ mod tests {
         let mut table = Table::new(&opts, None, &theme, false, &env);
 
         let header = table.header_row();
-        let row_small = table.row_for_file(&small, false, None);
-        let row_big = table.row_for_file(&big, false, None);
+        let row_small = table.row_for_file(&small, ExtendedHints::default(), None);
+        let row_big = table.row_for_file(&big, ExtendedHints::default(), None);
         table.add_widths(&header);
         table.add_widths(&row_small);
         table.add_widths(&row_big);
@@ -943,7 +944,7 @@ mod tests {
         let env = test_env(german);
         let mut table = Table::new(&opts, None, &theme, false, &env);
 
-        let row = table.row_for_file(&file, false, None);
+        let row = table.row_for_file(&file, ExtendedHints::default(), None);
         table.add_widths(&row);
         assert_eq!(table.render(row).strings().to_string(), "1.500  ");
     }
@@ -969,7 +970,7 @@ mod tests {
         table.set_loc_total(Some(4));
 
         let header = table.header_row();
-        let row = table.row_for_file(&file, false, None);
+        let row = table.row_for_file(&file, ExtendedHints::default(), None);
         table.add_widths(&header);
         table.add_widths(&row);
 

@@ -198,6 +198,7 @@ mod test {
             file_type: f::Type::Directory,
             attributes: attr,
             xattrs: false,
+            acl: false,
             mount: false,
         });
 

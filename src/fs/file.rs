@@ -589,6 +589,33 @@ impl<'dir> File<'dir> {
         }
     }
 
+    /// Probes both extended attributes (`@`) and ACL presence (`+`).
+    pub fn extended_hints(&self, ignore_selinux_only: bool) -> xattr::ExtendedHints {
+        if !xattr::ENABLED {
+            return xattr::ExtendedHints::default();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(xattrs) = self.extended_attributes.get() {
+            let mut hints = xattr::ExtendedHints::default();
+            for attr in xattrs {
+                if xattr::is_acl_xattr_name(&attr.name) {
+                    hints.acl = true;
+                } else if ignore_selinux_only && attr.name == "security.selinux" {
+                    continue;
+                } else {
+                    hints.xattrs = true;
+                }
+            }
+            return hints;
+        }
+        xattr::probe_hints(self.fs_path(), self.deref_links, ignore_selinux_only)
+    }
+
+    /// Reads human-readable ACL entries (currently macOS extended ACLs).
+    pub fn acl_entries(&self) -> Vec<String> {
+        xattr::acl_entries(self.fs_path(), self.deref_links)
+    }
+
     /// Whether this file is a directory on the filesystem.
     pub fn is_directory(&self) -> bool {
         self.filetype().is_some_and(std::fs::FileType::is_dir)
@@ -1621,23 +1648,25 @@ impl<'dir> File<'dir> {
     }
 
     #[cfg(unix)]
-    pub fn permissions_plus(&self, xattrs: bool) -> Option<f::PermissionsPlus> {
+    pub fn permissions_plus(&self, hints: xattr::ExtendedHints) -> Option<f::PermissionsPlus> {
         self.permissions().map(|p| f::PermissionsPlus {
             file_type: self.type_char(),
             permissions: p,
-            xattrs,
+            xattrs: hints.xattrs,
+            acl: hints.acl,
             mount: self.is_mount_point(),
         })
     }
 
     #[allow(clippy::unnecessary_wraps)] // Needs to match Unix function
     #[cfg(windows)]
-    pub fn permissions_plus(&self, xattrs: bool) -> Option<f::PermissionsPlus> {
+    pub fn permissions_plus(&self, hints: xattr::ExtendedHints) -> Option<f::PermissionsPlus> {
         Some(f::PermissionsPlus {
             file_type: self.type_char(),
             #[cfg(windows)]
             attributes: self.attributes()?,
-            xattrs,
+            xattrs: hints.xattrs,
+            acl: hints.acl,
             mount: false,
         })
     }

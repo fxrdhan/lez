@@ -16,13 +16,14 @@ use crate::output::render::{GroupRender, OctalPermissionsRender, UserRender};
 
 use crate::fs::dir_action::DirAction;
 use crate::fs::feature::git::GitCache;
+use crate::fs::feature::xattr::ExtendedHints;
 use crate::fs::fields as f;
 use crate::fs::filter::{FileFilter, FileFilterFlags, GitIgnore};
 use crate::fs::traversal::{AncestorSet, TraversalPolicy};
 use crate::fs::{Dir, DotFilter, File};
 use crate::loc::{CodeContent, LocCounts};
 use crate::output::View;
-use crate::output::details::{self, show_xattr_hint};
+use crate::output::details::{self, show_extended_hints};
 use crate::output::loc_adapter;
 use crate::output::render::{LanguageRender, LocRender, PermissionsPlusRender, TimeRender};
 use crate::output::table::{Column, Environment, Options as TableOptions};
@@ -516,7 +517,7 @@ impl<'a> Render<'a> {
             table_opts,
             columns,
             self.environment,
-            show_xattr_hint(
+            show_extended_hints(
                 self.opts.details.as_ref().is_some_and(|d| d.indicate_xattr),
                 self.opts.details.as_ref().is_some_and(|d| d.secattr),
                 f,
@@ -583,7 +584,7 @@ impl<'a> JsonFileObject<'a> {
         options: &'a TableOptions,
         columns: Vec<Column>,
         env: &Environment,
-        xattrs: bool,
+        hints: ExtendedHints,
         git: Option<&'a GitCache>,
         code_loc: Option<usize>,
     ) -> Self {
@@ -598,7 +599,7 @@ impl<'a> JsonFileObject<'a> {
         let mut cached_loc: Option<Option<LocCounts>> = None;
         columns
             .iter()
-            .for_each(|c| res.add_column(f, c, env, xattrs, &mut cached_loc));
+            .for_each(|c| res.add_column(f, c, env, hints, &mut cached_loc));
 
         res
     }
@@ -608,10 +609,10 @@ impl<'a> JsonFileObject<'a> {
         f: &File<'_>,
         c: &Column,
         env: &Environment,
-        xattrs: bool,
+        hints: ExtendedHints,
         cached_loc: &mut Option<Option<LocCounts>>,
     ) {
-        if let Some(column) = self.get_column(f, c, env, xattrs, cached_loc) {
+        if let Some(column) = self.get_column(f, c, env, hints, cached_loc) {
             self.internal.push((*c, column));
         }
     }
@@ -621,11 +622,11 @@ impl<'a> JsonFileObject<'a> {
         f: &File<'_>,
         c: &Column,
         env: &Environment,
-        xattrs: bool,
+        hints: ExtendedHints,
         cached_loc: &mut Option<Option<LocCounts>>,
     ) -> Option<String> {
         match c {
-            Column::Permissions => f.permissions_plus(xattrs).render_json(),
+            Column::Permissions => f.permissions_plus(hints).render_json(),
             Column::Timestamp(time_type) => time_type.get_corresponding_time(f).render_json(
                 &self.options.time_format,
                 self.options.use_utc,

@@ -434,10 +434,10 @@ Alternatively, `<FORMAT>` can be a two line string, the first line will be used 
 : Suppress the programming language field when `--loc` is enabled.
 
 `-@`, `--extended`
-: List each file’s extended attributes and sizes.
+: List each file’s extended attributes, ACL entries, and sizes. Files with extended attributes are marked with `@`, and files with ACLs are marked with `+`.
 
 `--no-extended`
-: Don’t show the `@` marker that a file has extended attributes.
+: Don’t show the `@` or `+` markers indicating extended attributes or ACLs.
 
 `-e`, `--tags`
 : List each file’s color tags, read from the extended attributes that macOS Finder writes. Tagged names are painted with the tag’s color.

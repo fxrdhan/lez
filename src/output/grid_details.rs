@@ -18,7 +18,9 @@ use crate::fs::{Dir, File};
 use crate::loc::CodeContent;
 use crate::output::cell::TextCell;
 use crate::output::color_scale::ColorScaleInformation;
-use crate::output::details::{Options as DetailsOptions, Render as DetailsRender, show_xattr_hint};
+use crate::output::details::{
+    Options as DetailsOptions, Render as DetailsRender, show_extended_hints,
+};
 use crate::output::file_name::Options as FileStyle;
 use crate::output::table::{Environment, Options as TableOptions, Table};
 use crate::theme::Theme;
@@ -128,7 +130,7 @@ impl<'a> Render<'a> {
             .map(|file| {
                 let row = table.row_for_file(
                     file,
-                    show_xattr_hint(self.details.indicate_xattr, self.details.secattr, file),
+                    show_extended_hints(self.details.indicate_xattr, self.details.secattr, file),
                     color_scale_info,
                 );
                 table.add_widths(&row);

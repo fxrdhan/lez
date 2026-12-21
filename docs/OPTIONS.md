@@ -99,8 +99,8 @@ Available when running with `--long` (`-l`):
 - **-X**, **--dereference**: dereference symlinks for file information and sorting
 - **-Z**, **--context**: list each file's security context
 - **-O**, **--flags**: list file flags and attributes (Linux, macOS, BSD, and Windows)
-- **-@**, **--extended**: list each file's extended attributes and sizes
-- **--no-extended**: do not show the `@` marker indicating extended attributes
+- **-@**, **--extended**: list each file's extended attributes, ACL entries, and sizes (marks extended attributes with `@` and ACLs with `+`)
+- **--no-extended**: do not show the `@` or `+` markers indicating extended attributes or ACLs
 - **-e**, **--tags**: list each file's colour tags stored in extended attributes (macOS Finder tags)
 - **--inspect-archives**: list the contents of supported archives (`.tar`, `.zip`) in long view, with each entry's file name coloured by type
 - **--git**: list each file's Git status, if tracked or ignored
