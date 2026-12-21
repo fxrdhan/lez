@@ -223,3 +223,25 @@ fn combining_marks_joiners_and_right_to_left_names_are_listed_intact() {
         format!("{decomposed}  {precomposed}  {family}  {hebrew}  {arabic}\n")
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn bidi_override_characters_are_escaped_instead_of_passed_raw() {
+    let dir = TempTestDir::new("bidi_override");
+    let spoofed = "invoice_\u{202E}fdp.sh";
+    dir.create_file(spoofed, b"echo spoofed\n");
+
+    let out = run(&dir, &["-1"]);
+    assert!(
+        !out.contains('\u{202E}'),
+        "raw BiDi RLO must never be emitted: {out:?}"
+    );
+    assert_eq!(out, "$'invoice_\\342\\200\\256fdp.sh'\n");
+
+    let unquoted = run(&dir, &["-1", "--quotes=never"]);
+    assert!(
+        !unquoted.contains('\u{202E}'),
+        "raw BiDi RLO must never be emitted with --quotes=never: {unquoted:?}"
+    );
+    assert_eq!(unquoted, "invoice_\\u{202e}fdp.sh\n");
+}

@@ -68,7 +68,7 @@ impl Quoting {
         let has_apostrophe = string.contains('\'');
         // Windows shells have no quotes that can hold a control character,
         // so there it keeps its visible escape, as without quotes.
-        let has_control = cfg!(not(windows)) && string.chars().any(char::is_control);
+        let has_control = cfg!(not(windows)) && string.chars().any(|c| !is_printable(c));
         // A comment and a home directory start only at the start of a word.
         let needs_quotes =
             has_control || string.starts_with(['#', '~']) || string.chars().any(is_shell_special);
@@ -140,7 +140,7 @@ fn ansi_c_escape(c: char) -> Option<String> {
         '\u{b}' => r"\v".to_owned(),
         '\u{c}' => r"\f".to_owned(),
         '\r' => r"\r".to_owned(),
-        c if c.is_control() => c
+        c if !is_printable(c) => c
             .encode_utf8(&mut [0; 4])
             .bytes()
             .map(|byte| format!("\\{byte:03o}"))
@@ -149,8 +149,17 @@ fn ansi_c_escape(c: char) -> Option<String> {
     })
 }
 
+/// Whether `c` is a Unicode BiDi format control character that can visually
+/// reorder surrounding text (CVE-2021-42574 / Trojan Source).
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 pub fn is_printable(c: char) -> bool {
-    !c.is_control()
+    !c.is_control() && !is_bidi_control(c)
 }
 
 /// Escapes characters inside a string without adding outer quotation marks.
@@ -551,6 +560,57 @@ mod test {
         if cfg!(windows) {
             assert_eq!(quoted("with\ttab", QuoteStyle::Auto), r"with\ttab");
             assert_eq!(quoted("it's\ttab", QuoteStyle::Auto), r#""it's\ttab""#);
+        }
+    }
+
+    #[test]
+    fn bidi_control_characters_are_escaped() {
+        let rlo = "invoice_\u{202E}fdp.sh";
+        if cfg!(not(windows)) {
+            assert_eq!(
+                quoted(rlo, QuoteStyle::Auto),
+                r"$'invoice_\342\200\256fdp.sh'"
+            );
+            assert_eq!(
+                quoted(rlo, QuoteStyle::Always),
+                r"$'invoice_\342\200\256fdp.sh'"
+            );
+        } else {
+            assert_eq!(quoted(rlo, QuoteStyle::Auto), r"invoice_\u{202e}fdp.sh");
+        }
+        assert_eq!(quoted(rlo, QuoteStyle::Never), r"invoice_\u{202e}fdp.sh");
+
+        for ch in [
+            '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+            '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            assert!(!is_printable(ch), "expected {ch:?} to be non-printable");
+        }
+
+        // Normal RTL letters and emoji ZWJ/ZWNJ stay intact.
+        for ch in ['\u{200C}', '\u{200D}', '\u{05E9}', '\u{0645}'] {
+            assert!(is_printable(ch), "expected {ch:?} to stay printable");
+        }
+
+        #[cfg(not(windows))]
+        {
+            let (good, bad, quote) = (
+                Style::new().bold(),
+                Style::new().underline(),
+                Style::new().italic(),
+            );
+            let mut bits = Vec::new();
+            escape_with_quote_style("a\u{202E}b", &mut bits, good, bad, quote, QuoteStyle::Auto);
+            assert_eq!(
+                bits,
+                vec![
+                    quote.paint("$'"),
+                    good.paint("a"),
+                    bad.paint(r"\342\200\256"),
+                    good.paint("b"),
+                    quote.paint("'"),
+                ]
+            );
         }
     }
 
