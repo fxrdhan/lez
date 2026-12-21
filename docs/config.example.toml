@@ -14,11 +14,18 @@
 #      ~/Library/Application Support/lez on macOS, %APPDATA%\lez on Windows
 #      (or .../eza if only that exists)
 #
-# Local (per-directory) configuration:
+# Local (per-directory) configuration (disabled by default for security):
 #   .lez.toml, .lez.yaml, .lez.yml, .eza.toml, .eza.yaml in current working directory.
+#   Enable via LEZ_ALLOW_LOCAL_CONFIG=1 or the [config] section below in your global config.
 #
 # Precedence hierarchy:
-#   CLI Argument > Environment Variable > Local Config (.lez.toml) > Global Config (config.toml) > Built-in Default
+#   CLI Argument > Environment Variable > Local Config (.lez.toml, when trusted) > Global Config (config.toml) > Built-in Default
+
+# [config]
+# Allow loading local per-directory config files (.lez.toml, .eza.toml, etc.) from any directory
+# allow_local = false
+# Or only trust local config files inside specific directory prefixes (`~/` is expanded)
+# trusted_dirs = ["~/Developer", "/srv/trusted"]
 
 [display]
 # Default view mode: "grid", "lines" (oneline), "long", "tree", "json", or "code"

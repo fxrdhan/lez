@@ -77,9 +77,9 @@ struct DirIdentity {
     stamps: (Option<SystemTime>, Option<SystemTime>),
 }
 
-// Maps a (directory identity, shows_dotfiles) => (size_in_bytes, size_in_blocks)
+// Maps a (directory identity, shows_dotfiles, one_file_system) => (size_in_bytes, size_in_blocks)
 // For windows, size_in_blocks is always 0
-type DirectorySizes = HashMap<(DirIdentity, bool), (u64, u64)>;
+type DirectorySizes = HashMap<(DirIdentity, bool, bool), (u64, u64)>;
 
 // Mutex::new is const but HashMap::new is not const requiring us to use lazy
 // initialization.
@@ -183,6 +183,9 @@ pub struct File<'dir> {
     /// instead.
     pub deref_links: bool,
 
+    /// Whether recursive directory size traversal stays on one filesystem.
+    pub one_file_system: bool,
+
     /// Whether to determine MIME types for styling decisions.
     pub mime_read_contents: bool,
 
@@ -216,11 +219,8 @@ pub struct File<'dir> {
     /// An atomic tri-state byte (EMPTY_DIR_UNKNOWN, EMPTY_DIR_NO, EMPTY_DIR_YES).
     is_empty_dir: AtomicU8,
 
-    /// The extended attributes of this file.
-    extended_attributes: OnceLock<Vec<Attribute>>,
-
-    /// The absolute value of this path, used to look up mount points.
-    absolute_path: OnceLock<Option<PathBuf>>,
+    /// Lazily allocated cold caches so flat and unsorted listings keep `File` small.
+    extra: OnceLock<Box<FileExtra>>,
 
     /// Where this file can be found from the working directory, when that is
     /// not `path`.
@@ -228,17 +228,14 @@ pub struct File<'dir> {
     /// Only symlink targets set it: their `path` is the text of the link,
     /// which is relative to the link’s directory, so every filesystem query
     /// on them goes through here instead (see [`File::fs_path`]).
-    lookup_path: Option<PathBuf>,
+    lookup_path: Option<Box<PathBuf>>,
+}
 
-    /// The file at the end of this symlink’s chain.
-    ///
-    /// `--dereference` reads type, permissions, size, owner, links, inode and
-    /// timestamps from it, and `ln=target` its colour. Following the chain
-    /// costs a `readlink` and an `lstat` per hop, so it is followed once per
-    /// link rather than once per question.
+#[derive(Default)]
+struct FileExtra {
+    extended_attributes: OnceLock<Vec<Attribute>>,
+    absolute_path: OnceLock<Option<PathBuf>>,
     chain_end: OnceLock<Option<Box<File<'static>>>>,
-
-    /// The MIME type of this file.
     mimetype: OnceLock<Option<&'static str>>,
 }
 
@@ -267,6 +264,7 @@ fn follow_instead_of_stating_the_link(path: &std::path::Path) -> bool {
 pub struct FileOptions {
     pub deref_links: bool,
     pub total_size: bool,
+    pub one_file_system: bool,
     pub mime_read_contents: bool,
     pub filetype: Option<std::fs::FileType>,
     pub dot_filter: Option<super::DotFilter>,
@@ -293,6 +291,7 @@ impl<'dir> File<'dir> {
             FileOptions {
                 deref_links,
                 total_size,
+                one_file_system: false,
                 mime_read_contents,
                 filetype,
                 dot_filter: None,
@@ -313,6 +312,7 @@ impl<'dir> File<'dir> {
         let FileOptions {
             deref_links,
             total_size,
+            one_file_system,
             mime_read_contents,
             filetype,
             dot_filter,
@@ -344,16 +344,14 @@ impl<'dir> File<'dir> {
             deref_links,
             recursive_size,
             filetype,
+            one_file_system,
             mime_read_contents,
             dot_filter,
             metadata: OnceLock::new(),
             points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
             is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
-            extended_attributes: OnceLock::new(),
-            absolute_path: OnceLock::new(),
+            extra: OnceLock::new(),
             lookup_path: None,
-            chain_end: OnceLock::new(),
-            mimetype: OnceLock::new(),
         };
 
         if total_size {
@@ -370,6 +368,7 @@ impl<'dir> File<'dir> {
         total_size: bool,
         mime_read_contents: bool,
         dot_filter: Option<super::DotFilter>,
+        one_file_system: bool,
     ) -> File<'dir> {
         let ext = File::ext_from_name(name);
 
@@ -389,17 +388,15 @@ impl<'dir> File<'dir> {
             is_all_all,
             deref_links: false,
             recursive_size,
+            one_file_system,
             mime_read_contents,
             dot_filter,
             metadata: OnceLock::new(),
             points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
             is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
-            absolute_path: OnceLock::new(),
+            extra: OnceLock::new(),
             lookup_path: None,
-            chain_end: OnceLock::new(),
-            extended_attributes: OnceLock::new(),
             filetype: OnceLock::new(),
-            mimetype: OnceLock::new(),
         };
 
         if total_size {
@@ -416,6 +413,23 @@ impl<'dir> File<'dir> {
         mime_read_contents: bool,
         dot_filter: Option<super::DotFilter>,
     ) -> File<'dir> {
+        Self::new_aa_current_xdev(
+            parent_dir,
+            total_size,
+            mime_read_contents,
+            dot_filter,
+            false,
+        )
+    }
+
+    #[must_use]
+    pub(crate) fn new_aa_current_xdev(
+        parent_dir: &'dir Dir,
+        total_size: bool,
+        mime_read_contents: bool,
+        dot_filter: Option<super::DotFilter>,
+        one_file_system: bool,
+    ) -> File<'dir> {
         File::new_aa(
             parent_dir.path.clone(),
             parent_dir,
@@ -423,6 +437,7 @@ impl<'dir> File<'dir> {
             total_size,
             mime_read_contents,
             dot_filter,
+            one_file_system,
         )
     }
 
@@ -441,6 +456,7 @@ impl<'dir> File<'dir> {
             false,
             mime_read_contents,
             dot_filter,
+            false,
         )
     }
 
@@ -540,8 +556,12 @@ impl<'dir> File<'dir> {
             .as_ref()
     }
 
+    fn extra(&self) -> &FileExtra {
+        self.extra.get_or_init(|| Box::new(FileExtra::default()))
+    }
+
     pub fn mimetype(&self) -> Option<&'static str> {
-        *self.mimetype.get_or_init(|| {
+        *self.extra().mimetype.get_or_init(|| {
             if let Some(filetype) = self.filetype()
                 && filetype.is_file()
                 && self.mime_read_contents
@@ -569,7 +589,8 @@ impl<'dir> File<'dir> {
 
     /// Get the extended attributes of a file path on demand.
     pub fn extended_attributes(&self) -> &Vec<Attribute> {
-        self.extended_attributes
+        self.extra()
+            .extended_attributes
             .get_or_init(|| self.gather_extended_attributes())
     }
 
@@ -579,7 +600,7 @@ impl<'dir> File<'dir> {
         if !xattr::ENABLED {
             return false;
         }
-        if let Some(xattrs) = self.extended_attributes.get() {
+        if let Some(xattrs) = self.extra.get().and_then(|e| e.extended_attributes.get()) {
             return !xattrs.is_empty();
         }
         if self.deref_links {
@@ -587,6 +608,33 @@ impl<'dir> File<'dir> {
         } else {
             self.fs_path().has_symlink_attributes()
         }
+    }
+
+    /// Probes both extended attributes (`@`) and ACL presence (`+`).
+    pub fn extended_hints(&self, ignore_selinux_only: bool) -> xattr::ExtendedHints {
+        if !xattr::ENABLED {
+            return xattr::ExtendedHints::default();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(xattrs) = self.extra.get().and_then(|e| e.extended_attributes.get()) {
+            let mut hints = xattr::ExtendedHints::default();
+            for attr in xattrs {
+                if xattr::is_acl_xattr_name(&attr.name) {
+                    hints.acl = true;
+                } else if ignore_selinux_only && attr.name == "security.selinux" {
+                    continue;
+                } else {
+                    hints.xattrs = true;
+                }
+            }
+            return hints;
+        }
+        xattr::probe_hints(self.fs_path(), self.deref_links, ignore_selinux_only)
+    }
+
+    /// Reads human-readable ACL entries (currently macOS extended ACLs).
+    pub fn acl_entries(&self) -> Vec<String> {
+        xattr::acl_entries(self.fs_path(), self.deref_links)
     }
 
     /// Whether this file is a directory on the filesystem.
@@ -672,6 +720,30 @@ impl<'dir> File<'dir> {
             return false;
         };
         (md.permissions().mode() & bit) == bit
+    }
+
+    #[cfg(unix)]
+    pub fn is_setuid(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::SETUID != 0)
+    }
+
+    #[cfg(unix)]
+    pub fn is_setgid(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::SETGID != 0)
+    }
+
+    #[cfg(unix)]
+    pub fn is_sticky(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::STICKY != 0)
+    }
+
+    #[cfg(unix)]
+    pub fn is_other_writable(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|md| md.permissions().mode() & modes::OTHER_WRITE != 0)
     }
 
     /// Windows edition: a regular file is “executable” when its extension
@@ -827,7 +899,8 @@ impl<'dir> File<'dir> {
 
     /// Determine the full path resolving all symbolic links on demand.
     pub fn absolute_path(&self) -> Option<&PathBuf> {
-        self.absolute_path
+        self.extra()
+            .absolute_path
             .get_or_init(|| {
                 if self.is_link() && self.link_target().is_broken() {
                     // std::fs::canonicalize requires every component, the
@@ -947,8 +1020,10 @@ impl<'dir> File<'dir> {
             Ok(metadata) => {
                 let ext = File::ext(&path);
                 let name = File::filename(&path);
-                let extended_attributes = OnceLock::new();
-                let absolute_path_cell = OnceLock::from(Some(absolute_path.clone()));
+                let extra = OnceLock::from(Box::new(FileExtra {
+                    absolute_path: OnceLock::from(Some(absolute_path.clone())),
+                    ..FileExtra::default()
+                }));
                 let file = File {
                     parent_dir: None,
                     path,
@@ -960,14 +1035,12 @@ impl<'dir> File<'dir> {
                     deref_links: self.deref_links,
                     points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
                     is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
-                    extended_attributes,
-                    absolute_path: absolute_path_cell,
-                    lookup_path: Some(absolute_path),
-                    chain_end: OnceLock::new(),
+                    extra,
+                    lookup_path: Some(Box::new(absolute_path)),
                     recursive_size: RecursiveSize::None,
+                    one_file_system: self.one_file_system,
                     mime_read_contents: self.mime_read_contents,
                     dot_filter: self.dot_filter,
-                    mimetype: OnceLock::new(),
                 };
                 FileTarget::Ok(Box::new(file))
             }
@@ -986,7 +1059,8 @@ impl<'dir> File<'dir> {
         if !self.is_link() {
             return None;
         }
-        self.chain_end
+        self.extra()
+            .chain_end
             .get_or_init(|| match self.link_target_recurse() {
                 FileTarget::Ok(target) => Some(target),
                 _ => None,
@@ -1198,7 +1272,8 @@ impl<'dir> File<'dir> {
         // Without an identity the size is computed but not cached: sharing
         // one key between every directory that could not be identified would
         // hand one directory's total to the next.
-        let cache_key = directory_identity(self.fs_path()).map(|id| (id, shows_dotfiles));
+        let cache_key =
+            directory_identity(self.fs_path()).map(|id| (id, shows_dotfiles, self.one_file_system));
 
         if let Some(key) = &cache_key
             && let Some(size) = DIRECTORY_SIZE_CACHE
@@ -1211,20 +1286,30 @@ impl<'dir> File<'dir> {
 
         let mut visited = HashSet::new();
         #[cfg(unix)]
-        if let Ok(md) = self.metadata() {
-            visited.insert((md.dev(), md.ino()));
-        }
+        let root_dev = self
+            .metadata()
+            .ok()
+            .map(|md| {
+                visited.insert((md.dev(), md.ino()));
+                md.dev()
+            })
+            .filter(|_| self.one_file_system);
         #[cfg(not(unix))]
-        {
+        let root_dev: Option<u64> = {
             visited.insert(self.fs_path().to_path_buf());
-        }
+            None
+        };
 
         let Ok(dir) = Dir::read_dir(self.fs_path().to_path_buf()) else {
             return RecursiveSize::Unknown;
         };
 
-        let (size, blocks) =
-            dir.calculate_recursive_size(&mut visited, dot_filter, self.mime_read_contents);
+        let (size, blocks) = dir.calculate_recursive_size(
+            &mut visited,
+            dot_filter,
+            self.mime_read_contents,
+            root_dev,
+        );
 
         if let Some(key) = cache_key {
             DIRECTORY_SIZE_CACHE
@@ -1278,6 +1363,12 @@ impl<'dir> File<'dir> {
         }
 
         if !self.is_directory() {
+            self.is_empty_dir
+                .store(EMPTY_DIR_NO, atomic::Ordering::Release);
+            return false;
+        }
+
+        if super::mounts::is_on_remote_or_automount(self.fs_path()) {
             self.is_empty_dir
                 .store(EMPTY_DIR_NO, atomic::Ordering::Release);
             return false;
@@ -1621,23 +1712,25 @@ impl<'dir> File<'dir> {
     }
 
     #[cfg(unix)]
-    pub fn permissions_plus(&self, xattrs: bool) -> Option<f::PermissionsPlus> {
+    pub fn permissions_plus(&self, hints: xattr::ExtendedHints) -> Option<f::PermissionsPlus> {
         self.permissions().map(|p| f::PermissionsPlus {
             file_type: self.type_char(),
             permissions: p,
-            xattrs,
+            xattrs: hints.xattrs,
+            acl: hints.acl,
             mount: self.is_mount_point(),
         })
     }
 
     #[allow(clippy::unnecessary_wraps)] // Needs to match Unix function
     #[cfg(windows)]
-    pub fn permissions_plus(&self, xattrs: bool) -> Option<f::PermissionsPlus> {
+    pub fn permissions_plus(&self, hints: xattr::ExtendedHints) -> Option<f::PermissionsPlus> {
         Some(f::PermissionsPlus {
             file_type: self.type_char(),
             #[cfg(windows)]
             attributes: self.attributes()?,
-            xattrs,
+            xattrs: hints.xattrs,
+            acl: hints.acl,
             mount: false,
         })
     }

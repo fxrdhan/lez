@@ -89,14 +89,24 @@ fn the_flag_then_the_environment_then_the_config_file() {
         assert_eq!(shares(&dir, envs, args), *expected, "{envs:?} {args:?}");
     }
 
-    // The config file in the working directory.
+    // The config file in the working directory (strict opt-in).
     std::fs::write(dir.path().join(".lez.toml"), "[loc]\npercent_digits = 3\n")
         .expect("write the config");
-    assert_eq!(shares(&dir, &[], &[]), three);
-    assert_eq!(shares(&dir, &[("LEZ_PERCENT_DIGITS", "2")], &[]), two);
+    assert_eq!(shares(&dir, &[("LEZ_ALLOW_LOCAL_CONFIG", "1")], &[]), three);
+    assert_eq!(
+        shares(
+            &dir,
+            &[("LEZ_ALLOW_LOCAL_CONFIG", "1"), ("LEZ_PERCENT_DIGITS", "2")],
+            &[]
+        ),
+        two
+    );
     std::fs::write(dir.path().join(".lez.toml"), "[loc]\npercent_digits = 99\n")
         .expect("write the config");
-    assert_eq!(shares(&dir, &[], &[]), rows("75.00000000%", "25.00000000%"));
+    assert_eq!(
+        shares(&dir, &[("LEZ_ALLOW_LOCAL_CONFIG", "1")], &[]),
+        rows("75.00000000%", "25.00000000%")
+    );
 }
 
 /// `--code` takes the same setting for every share, the total's included,

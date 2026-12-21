@@ -335,7 +335,7 @@ impl GitIgnore {
             .or_else(|| vars.get_with_fallback(vars::EZA_OVERRIDE_GIT, vars::EXA_OVERRIDE_GIT))
             .is_some();
 
-        if no_git_env || matches.get_flag("no-git") {
+        if no_git_env || matches.get_flag("no-git") || matches.get_flag("no-git-ignore") {
             Self::Off
         } else if matches.get_flag("git-ignore") || config.filter.git_ignore.unwrap_or(false) {
             Self::CheckAndIgnore
@@ -429,6 +429,36 @@ mod tests {
                 &mock_cli(vec!["--git-ignore"]),
                 &vars,
                 &FileConfig::default()
+            ),
+            GitIgnore::Off
+        );
+    }
+
+    #[test]
+    fn deduce_no_git_ignore_overrides_cli_and_config() {
+        assert_eq!(
+            GitIgnore::deduce(
+                &mock_cli(vec!["--git-ignore", "--no-git-ignore"]),
+                &MockVars::default(),
+                &FileConfig::default()
+            ),
+            GitIgnore::Off
+        );
+        assert_eq!(
+            GitIgnore::deduce(
+                &mock_cli(vec!["--no-git-ignore", "--git-ignore"]),
+                &MockVars::default(),
+                &FileConfig::default()
+            ),
+            GitIgnore::CheckAndIgnore
+        );
+        let mut config = FileConfig::default();
+        config.filter.git_ignore = Some(true);
+        assert_eq!(
+            GitIgnore::deduce(
+                &mock_cli(vec!["--no-git-ignore"]),
+                &MockVars::default(),
+                &config
             ),
             GitIgnore::Off
         );

@@ -76,7 +76,7 @@ use log::{debug, trace};
 
 use crate::fs::dir_action::RecurseOptions;
 use crate::fs::feature::git::GitCache;
-use crate::fs::feature::xattr::Attribute;
+use crate::fs::feature::xattr::{Attribute, ExtendedHints};
 use crate::fs::fields::SecurityContextType;
 use crate::fs::filter::FileFilter;
 use crate::fs::filter::FileFilterFlags::OnlyFiles;
@@ -167,16 +167,20 @@ pub struct Render<'a> {
 
     pub total_entries: bool,
 
+    pub one_file_system: bool,
+
     pub env: &'a Environment,
 }
 
 #[rustfmt::skip]
 struct Egg<'a> {
-    table_row: Option<TableRow>,
-    xattrs:    &'a [Attribute],
-    errors:    Vec<(io::Error, Option<PathBuf>)>,
-    dir:       Option<Dir>,
-    file:      &'a File<'a>,
+    table_row:   Option<TableRow>,
+    file_name:   Option<TextCell>,
+    xattrs:      &'a [Attribute],
+    acl_entries: Vec<String>,
+    errors:      Vec<(io::Error, Option<PathBuf>)>,
+    dir:         Option<Dir>,
+    file:        &'a File<'a>,
 }
 
 impl<'a> AsRef<File<'a>> for Egg<'a> {
@@ -256,9 +260,11 @@ impl<'a> Render<'a> {
                 rows.push(self.render_header(header));
             }
 
-            let mut ancestors = AncestorSet::new(self.opts.follow_links);
+            let mut ancestors =
+                AncestorSet::with_one_file_system(self.opts.follow_links, self.one_file_system);
             if let Some(dir) = self.dir {
                 ancestors.insert_dir(&dir.path);
+                ancestors.set_root_dev(&dir.path);
             }
             let mut table = Some(table);
             let mut walk = TreeWalk {
@@ -275,9 +281,11 @@ impl<'a> Render<'a> {
                 writeln!(w, "{}", row.strings())?;
             }
         } else {
-            let mut ancestors = AncestorSet::new(self.opts.follow_links);
+            let mut ancestors =
+                AncestorSet::with_one_file_system(self.opts.follow_links, self.one_file_system);
             if let Some(dir) = self.dir {
                 ancestors.insert_dir(&dir.path);
+                ancestors.set_root_dev(&dir.path);
             }
             let mut no_table = None;
             let mut walk = TreeWalk {
@@ -340,6 +348,7 @@ impl<'a> Render<'a> {
             git_ignoring: self.git_ignoring,
             deref_links,
             follow_links: self.opts.follow_links,
+            one_file_system: self.one_file_system,
             total_size,
             mime_read_contents,
             recursing: self.recurse.is_some(),
@@ -390,14 +399,33 @@ impl<'a> Render<'a> {
                 } else {
                     &[]
                 };
+                let acl_entries = if xattr::ENABLED && self.opts.xattr {
+                    file.acl_entries()
+                } else {
+                    Vec::new()
+                };
 
                 let table_row = walk.table.as_ref().map(|t| {
                     t.row_for_file(
                         file,
-                        show_xattr_hint(self.opts.indicate_xattr, self.opts.secattr, file),
+                        show_extended_hints(self.opts.indicate_xattr, self.opts.secattr, file),
                         walk.color_scale_info,
                     )
                 });
+                let file_name = if !(file.is_directory() && self.filter.flags.contains(&OnlyFiles))
+                {
+                    Some(
+                        self.file_style
+                            .for_file(file, self.theme)
+                            .use_symlink_targets()
+                            .with_mount_details(self.opts.mounts)
+                            .with_tags(self.opts.tags)
+                            .paint()
+                            .promote(),
+                    )
+                } else {
+                    None
+                };
 
                 let mut dir = None;
                 if let Some(r) = self.recurse
@@ -417,7 +445,9 @@ impl<'a> Render<'a> {
 
                 Egg {
                     table_row,
+                    file_name,
                     xattrs,
+                    acl_entries,
                     errors,
                     dir,
                     file,
@@ -425,6 +455,7 @@ impl<'a> Render<'a> {
             })
             .collect();
 
+        walk.rows.reserve(file_eggs.len());
         for (tree_params, egg) in depth.iterate_over(file_eggs.into_iter()) {
             let errors = egg.errors;
 
@@ -439,7 +470,7 @@ impl<'a> Render<'a> {
             // With --only-files, directories still get recursed into but are
             // not listed themselves; skipping before add_widths keeps the
             // table columns aligned.
-            if !(egg.file.is_directory() && self.filter.flags.contains(&OnlyFiles)) {
+            if let Some(file_name) = egg.file_name {
                 if let Some(s) = walk.summary.as_mut() {
                     s.record_file(egg.file);
                 }
@@ -447,15 +478,6 @@ impl<'a> Render<'a> {
                 if let (Some(t), Some(row)) = (walk.table.as_mut(), egg.table_row.as_ref()) {
                     t.add_widths(row);
                 }
-
-                let file_name = self
-                    .file_style
-                    .for_file(egg.file, self.theme)
-                    .use_symlink_targets()
-                    .with_mount_details(self.opts.mounts)
-                    .with_tags(self.opts.tags)
-                    .paint()
-                    .promote();
 
                 debug!("file_name {file_name:?}");
 
@@ -523,6 +545,10 @@ impl<'a> Render<'a> {
                         walk.rows
                             .push(self.render_xattr(xattr, TreeParams::new(depth.deeper(), false)));
                     }
+                    for entry in &egg.acl_entries {
+                        walk.rows
+                            .push(self.render_acl(entry, TreeParams::new(depth.deeper(), false)));
+                    }
 
                     for (error, path) in errors {
                         walk.rows.push(self.render_error(
@@ -532,7 +558,10 @@ impl<'a> Render<'a> {
                         ));
                     }
 
-                    let next_ancestors = ancestors.with_dir(&egg.file.path);
+                    let mut next_ancestors = ancestors.with_dir(&egg.file.path);
+                    if depth.0 == 0 && self.dir.is_none() {
+                        next_ancestors.set_root_dev(&egg.file.path);
+                    }
                     self.add_files_to_table(walk, &files, depth.deeper(), &next_ancestors);
                     continue;
                 }
@@ -540,10 +569,19 @@ impl<'a> Render<'a> {
 
             let count = egg.xattrs.len();
             for (index, xattr) in egg.xattrs.iter().enumerate() {
-                let params =
-                    TreeParams::new(depth.deeper(), errors.is_empty() && index == count - 1);
+                let params = TreeParams::new(
+                    depth.deeper(),
+                    egg.acl_entries.is_empty() && errors.is_empty() && index == count - 1,
+                );
                 let r = self.render_xattr(xattr, params);
                 walk.rows.push(r);
+            }
+
+            let acl_count = egg.acl_entries.len();
+            for (index, entry) in egg.acl_entries.iter().enumerate() {
+                let params =
+                    TreeParams::new(depth.deeper(), errors.is_empty() && index == acl_count - 1);
+                walk.rows.push(self.render_acl(entry, params));
             }
 
             let count = errors.len();
@@ -652,6 +690,19 @@ impl<'a> Render<'a> {
         let name = TextCell::paint(
             self.theme.ui.perms.unwrap_or_default().attribute(),
             format!("{xattr}"),
+        );
+        Row {
+            cells: None,
+            name,
+            tree,
+            hidden: false,
+        }
+    }
+
+    fn render_acl(&self, entry: &str, tree: TreeParams) -> Row {
+        let name = TextCell::paint(
+            self.theme.ui.perms.unwrap_or_default().attribute(),
+            format!("acl: <{entry}>"),
         );
         Row {
             cells: None,
@@ -772,23 +823,17 @@ impl Iterator for Iter {
     }
 }
 
-/// Whether to show the extended attribute hint
-pub fn show_xattr_hint(indicate_xattr: bool, secattr: bool, file: &File<'_>) -> bool {
+/// Whether to show the extended attribute (`@`) and ACL (`+`) markers.
+pub fn show_extended_hints(indicate_xattr: bool, secattr: bool, file: &File<'_>) -> ExtendedHints {
     if !indicate_xattr {
-        return false;
+        return ExtendedHints::default();
     }
-    // If the security attribute column is NOT active, any xattr will display '@'.
-    if !secattr {
-        return file.has_xattrs();
-    }
-    // When secattr is active, do not show the hint '@' if the only extended attribute
-    // is the security attribute.
-    let xattr_count = file.extended_attributes().len();
-    let selinux_ctx_shown = match file.security_context().context {
-        SecurityContextType::SELinux(_) => true,
-        SecurityContextType::None => false,
-    };
-    xattr_count > 1 || (xattr_count == 1 && !selinux_ctx_shown)
+    let ignore_selinux_only = secattr
+        && matches!(
+            file.security_context().context,
+            SecurityContextType::SELinux(_)
+        );
+    file.extended_hints(ignore_selinux_only)
 }
 
 #[cfg(test)]
@@ -905,6 +950,7 @@ mod tests {
             git_repos: false,
             summary: true,
             total_entries: true,
+            one_file_system: false,
             env: &env,
         }
         .render(&mut stdout, &mut stderr)
@@ -967,6 +1013,7 @@ mod tests {
             git_repos: false,
             summary: false,
             total_entries: false,
+            one_file_system: false,
             env: &env,
         }
         .render(&mut stdout, &mut stderr)
@@ -1027,6 +1074,7 @@ mod tests {
             git_repos: false,
             summary: false,
             total_entries: false,
+            one_file_system: false,
             env: &env,
         }
         .render(&mut stdout, &mut stderr)

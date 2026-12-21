@@ -23,6 +23,8 @@ LAYOUT OPTIONS:
   -L, --level <DEPTH>     limit the depth of recursion
       --code[=<MODE>]     summarise lines of code by language, recursing the tree or git repo
       --follow-symlinks   drill down into symbolic links that point to directories
+      --zero              end each output line with NUL, not newline (raw unquoted names)
+      --one-file-system   do not cross filesystem boundaries when recursing or computing total size
   -w, --width <COLS>      set screen width in columns
       --spacing <SPACES>  set number of spaces between columns
       --json              display as a json object
@@ -75,6 +77,7 @@ FILTERING OPTIONS:
       --include-glob <GLOBS>       glob patterns (pipe-separated) of files to list; directories are
                                    always listed
       --git-ignore                 ignore files mentioned in '.gitignore'
+      --no-git-ignore              do not ignore files mentioned in '.gitignore'
       --cachedir-ignore            ignore directories with a 'CACHEDIR.TAG' file
   -W, --warn-hidden...             print a message showing the number of hidden and ignored items;
                                    give twice to always print

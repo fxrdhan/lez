@@ -23,11 +23,12 @@ use crate::exits;
 use crate::fs::dir_action::DirAction;
 use crate::fs::feature::git::GitCache;
 use crate::fs::filter::{
-    FileFilterFlags::{OnlyDirs, OnlyFiles},
-    GitIgnore,
+    FileFilterFlags::{ListDirsFirst, ListDirsLast, ListDotfilesFirst, OnlyDirs, OnlyFiles},
+    GitIgnore, IgnoreCacheDir, SortField,
 };
+use crate::fs::hidden_count::WarnHiddenMode;
 use crate::fs::traversal::{AncestorSet, TraversalPolicy};
-use crate::fs::{Dir, File, FileOptions, shell_globs};
+use crate::fs::{Dir, DotFilter, File, FileOptions, shell_globs};
 use crate::options::Options;
 use crate::options::stdin::FilesInput;
 use crate::output::summary::Summary;
@@ -118,9 +119,51 @@ pub fn collect_input_paths<R: Read>(
 enum ListingMode<'a> {
     Grid(&'a grid::Options),
     Lines,
+    Zero,
     Explain(&'a explain::Options),
     Details(&'a details::Options),
     GridDetails(&'a grid_details::Options),
+}
+
+fn write_raw_os_str<W: Write>(w: &mut W, os_str: &OsStr) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        w.write_all(os_str.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        w.write_all(os_str.to_string_lossy().as_bytes())
+    }
+}
+
+fn write_zero_entry<W: Write>(
+    w: &mut W,
+    file: &File<'_>,
+    absolute: file_name::Absolute,
+) -> io::Result<()> {
+    let owned: Option<OsString> = match absolute {
+        file_name::Absolute::On => std::env::current_dir()
+            .ok()
+            .map(|p| path_clean::clean(p.join(&file.path)).into_os_string()),
+        file_name::Absolute::Follow if file.is_link() && file.deref_links => file
+            .path_with_resolved_parent()
+            .map(PathBuf::into_os_string),
+        file_name::Absolute::Follow => file.absolute_path().map(|p| p.as_os_str().to_owned()),
+        file_name::Absolute::Off => None,
+    };
+    let os_str: &OsStr = match owned.as_deref() {
+        Some(s) => s,
+        None if file.parent_dir.is_none() => file.path.as_os_str(),
+        None => file.name_os(),
+    };
+    write_raw_os_str(w, os_str)?;
+    w.write_all(b"\0")
+}
+
+enum StreamError {
+    Io,
+    Write(io::Error),
 }
 
 /// The main application driver, generic over stdout (`W`) and stderr (`E`)
@@ -252,7 +295,10 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
             exit_status = print_files_status;
         }
 
-        let ancestors = AncestorSet::new(self.options.view.follow_links);
+        let ancestors = AncestorSet::with_one_file_system(
+            self.options.view.follow_links,
+            self.options.view.one_file_system,
+        );
         self.print_dirs(dirs, no_files, is_only_dir, exit_status, 0, &ancestors)
     }
 
@@ -360,6 +406,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 FileOptions {
                     deref_links: self.options.view.deref_links,
                     total_size: self.options.view.total_size,
+                    one_file_system: self.options.view.one_file_system,
                     mime_read_contents: self.options.view.mime_read_contents,
                     filetype: None,
                     dot_filter: Some(self.options.filter.dot_filter),
@@ -423,8 +470,6 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         depth: usize,
         ancestors: &AncestorSet,
     ) -> io::Result<i32> {
-        let quote_style = self.options.view.file_style.quote_style;
-
         let mut denied_dirs = vec![];
 
         // Set when this call — or any recursive call below it — had to skip a
@@ -434,6 +479,17 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         let mut io_error_anywhere = false;
 
         for mut dir in dir_files {
+            if self.can_stream_dir() {
+                match self.stream_dir(&dir, &mut first, is_only_dir, &mut denied_dirs) {
+                    Ok(()) => continue,
+                    Err(StreamError::Io) => {
+                        io_error_anywhere = true;
+                        continue;
+                    }
+                    Err(StreamError::Write(e)) => return Err(e),
+                }
+            }
+
             let dir = match dir.read() {
                 Ok(dir) => dir,
                 Err(e) => {
@@ -459,24 +515,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
 
             // Put a gap between directories, or between the list of files and
             // the first directory.
-            if first {
-                first = false;
-            } else {
-                writeln!(&mut self.writer)?;
-            }
-
-            if !is_only_dir {
-                let mut bits = Vec::new();
-                escape::escape_with_quote_style(
-                    &dir.path,
-                    &mut bits,
-                    Style::default(),
-                    Style::default(),
-                    self.theme.ui.quote(),
-                    quote_style,
-                );
-                writeln!(&mut self.writer, "{}:", ANSIStrings(&bits))?;
-            }
+            self.write_dir_header(&dir.path, &mut first, is_only_dir)?;
 
             let recursing = self.options.dir_action.recurse_options().is_some();
             let policy = TraversalPolicy {
@@ -485,6 +524,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 git_ignoring: self.options.filter.git_ignore == GitIgnore::CheckAndIgnore,
                 deref_links: self.options.view.deref_links,
                 follow_links: self.options.view.follow_links,
+                one_file_system: self.options.view.one_file_system,
                 total_size: self.options.view.total_size,
                 mime_read_contents: self.options.view.mime_read_contents,
                 recursing,
@@ -495,7 +535,10 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
             if let Some(recurse_opts) = self.options.dir_action.recurse_options() {
                 let child_depth = depth + 1;
                 if !recurse_opts.tree && !recurse_opts.is_too_deep(child_depth) {
-                    let next_ancestors = ancestors.with_dir(&dir.path);
+                    let mut next_ancestors = ancestors.with_dir(&dir.path);
+                    if depth == 0 {
+                        next_ancestors.set_root_dev(&dir.path);
+                    }
                     let child_dirs = children
                         .iter()
                         .filter(|f| {
@@ -571,6 +614,181 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         Ok(exit_status)
     }
 
+    /// Whether directory entries can be streamed directly from `read_dir` in
+    /// `O(1)` memory without buffering `Vec<Entry>` or `Vec<File>`.
+    fn can_stream_dir(&self) -> bool {
+        matches!(self.options.view.mode, Mode::Lines | Mode::Zero)
+            && self.theme.plain
+            && self.options.filter.sort_field == SortField::Unsorted
+            && !self.options.filter.is_reverse()
+            && !self
+                .options
+                .filter
+                .flags
+                .iter()
+                .any(|f| matches!(f, ListDirsFirst | ListDirsLast | ListDotfilesFirst))
+            && self.options.dir_action.recurse_options().is_none()
+            && self.options.filter.git_ignore == GitIgnore::Off
+            && self.options.filter.ignore_cachedir == IgnoreCacheDir::Off
+            && self.options.filter.warn_hidden == WarnHiddenMode::Never
+            && !self.options.view.summary
+            && !self.options.view.total_entries
+            && !matches!(self.options.filter.dot_filter, DotFilter::DotfilesAndDots)
+    }
+
+    fn write_dir_header(
+        &mut self,
+        dir_path: &Path,
+        first: &mut bool,
+        is_only_dir: bool,
+    ) -> io::Result<()> {
+        if matches!(self.options.view.mode, Mode::Zero) {
+            if *first {
+                *first = false;
+            } else {
+                self.writer.write_all(b"\0")?;
+            }
+            if !is_only_dir {
+                write_raw_os_str(&mut self.writer, dir_path.as_os_str())?;
+                self.writer.write_all(b":\0")?;
+            }
+            return Ok(());
+        }
+        if *first {
+            *first = false;
+        } else {
+            writeln!(&mut self.writer)?;
+        }
+        if !is_only_dir {
+            let quote_style = self.options.view.file_style.quote_style;
+            let mut bits = Vec::new();
+            escape::escape_with_quote_style(
+                dir_path,
+                &mut bits,
+                Style::default(),
+                Style::default(),
+                self.theme.ui.quote(),
+                quote_style,
+            );
+            writeln!(&mut self.writer, "{}:", ANSIStrings(&bits))?;
+        }
+        Ok(())
+    }
+
+    fn stream_dir(
+        &mut self,
+        dir: &Dir,
+        first: &mut bool,
+        is_only_dir: bool,
+        denied_dirs: &mut Vec<PathBuf>,
+    ) -> Result<(), StreamError> {
+        let entries = match stdfs::read_dir(&dir.path) {
+            Ok(iter) => iter,
+            Err(e) => {
+                self.writer.flush().map_err(StreamError::Write)?;
+                if e.kind() == ErrorKind::PermissionDenied {
+                    let _ = writeln!(
+                        self.err_writer,
+                        "Permission denied: {} - code: {}",
+                        dir.path.display(),
+                        exits::PERMISSION_DENIED
+                    );
+                    denied_dirs.push(dir.path.clone());
+                    return Ok(());
+                }
+                let _ = writeln!(self.err_writer, "{}: {}", dir.path.display(), e);
+                return Err(StreamError::Io);
+            }
+        };
+
+        self.write_dir_header(&dir.path, first, is_only_dir)
+            .map_err(StreamError::Write)?;
+
+        let dot_filter = self.options.filter.dot_filter;
+        let show_dotfiles = dot_filter.shows_dotfiles();
+        let file_opts_base = FileOptions {
+            deref_links: self.options.view.deref_links,
+            total_size: self.options.view.total_size,
+            one_file_system: self.options.view.one_file_system,
+            mime_read_contents: self.options.view.mime_read_contents,
+            filetype: None,
+            dot_filter: Some(dot_filter),
+        };
+
+        for entry in entries {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = writeln!(self.err_writer, "{}: {}", dir.path.display(), e);
+                    return Err(StreamError::Io);
+                }
+            };
+            let name_os = entry.file_name();
+            if !show_dotfiles && name_os.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let path = entry.path();
+            let filename = name_os.to_string_lossy().into_owned();
+            let file_type = crate::fs::type_worth_trusting(entry.file_type());
+            let file = File::with_options(
+                path,
+                dir,
+                filename,
+                FileOptions {
+                    filetype: file_type,
+                    ..file_opts_base
+                },
+            );
+
+            #[cfg(windows)]
+            if let Some(attrs) = file.attributes() {
+                if self.options.filter.no_system && attrs.system {
+                    continue;
+                }
+                if self.options.filter.no_hidden_attrib && attrs.hidden {
+                    continue;
+                }
+                if self.options.filter.no_hidden_links
+                    && attrs.reparse_point
+                    && (attrs.hidden || attrs.system)
+                {
+                    continue;
+                }
+                if !dot_filter.shows_windows_hidden() && attrs.hidden {
+                    continue;
+                }
+            }
+
+            if !self.options.filter.matches_single_child(
+                &file,
+                false,
+                self.options.view.follow_links,
+            ) {
+                continue;
+            }
+
+            if matches!(self.options.view.mode, Mode::Zero) {
+                write_zero_entry(
+                    &mut self.writer,
+                    &file,
+                    self.options.view.file_style.absolute,
+                )
+                .map_err(StreamError::Write)?;
+            } else {
+                let name_cell = self
+                    .options
+                    .view
+                    .file_style
+                    .for_file(&file, &self.theme)
+                    .with_mount_details(false)
+                    .paint();
+                writeln!(&mut self.writer, "{}", ANSIStrings(&name_cell))
+                    .map_err(StreamError::Write)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Prints the list of files using whichever listing view is selected.
     fn print_files(&mut self, dir: Option<&Dir>, mut files: Vec<File<'_>>) -> io::Result<i32> {
         if files.is_empty() {
@@ -614,6 +832,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         let listing_mode = match mode {
             Mode::Grid(opts) => ListingMode::Grid(opts),
             Mode::Lines => ListingMode::Lines,
+            Mode::Zero => ListingMode::Zero,
             Mode::Explain(opts) => ListingMode::Explain(opts),
             Mode::Details(opts) => ListingMode::Details(opts),
             Mode::GridDetails(opts) => ListingMode::GridDetails(opts),
@@ -664,6 +883,13 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 r.render(&mut self.writer).map(|()| exits::SUCCESS)
             }
 
+            (ListingMode::Zero, _) => {
+                for file in &files {
+                    write_zero_entry(&mut self.writer, file, file_style.absolute)?;
+                }
+                Ok(exits::SUCCESS)
+            }
+
             (ListingMode::Explain(opts), _) => {
                 let r = explain::Render {
                     files,
@@ -694,6 +920,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                     git_repos,
                     summary,
                     total_entries: *total_entries,
+                    one_file_system: self.options.view.one_file_system,
                     env: &self.env,
                 };
                 r.render(&mut self.writer, &mut self.err_writer)
@@ -748,6 +975,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                     git_repos,
                     summary,
                     total_entries: *total_entries,
+                    one_file_system: self.options.view.one_file_system,
                     env: &self.env,
                 };
                 r.render(&mut self.writer, &mut self.err_writer)

@@ -126,6 +126,8 @@ pub struct PermissionsPlus {
     #[allow(unused)]
     pub xattrs: bool,
     #[allow(unused)]
+    pub acl: bool,
+    #[allow(unused)]
     pub mount: bool,
 }
 

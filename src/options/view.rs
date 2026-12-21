@@ -44,6 +44,7 @@ impl View {
         let deref_links =
             matches.get_flag("dereference") || config.display.dereference.unwrap_or(false);
         let follow_links = matches.get_flag("follow-symlinks");
+        let one_file_system = matches.get_flag("one-file-system");
         let total_size =
             matches.get_flag("total-size") || config.display.total_size.unwrap_or(false);
         let total_entries = matches.get_flag("print-total");
@@ -59,6 +60,7 @@ impl View {
             file_style,
             deref_links,
             follow_links,
+            one_file_system,
             total_size,
             total_entries,
             summary,
@@ -94,6 +96,7 @@ impl Mode {
                     ("tree", "tree"),
                     ("grid", "grid"),
                     ("oneline", "one-line"),
+                    ("zero", "zero"),
                 ];
                 if let Some((_, name)) = layouts
                     .iter()
@@ -116,7 +119,8 @@ impl Mode {
             || matches.get_flag("oneline")
             || matches.get_flag("grid")
             || matches.get_flag("tree")
-            || matches.get_flag("json");
+            || matches.get_flag("json")
+            || matches.get_flag("zero");
         let code_from_config = if !any_cli_layout
             && config
                 .display
@@ -139,6 +143,7 @@ impl Mode {
                     ("tree", "tree"),
                     ("grid", "grid"),
                     ("oneline", "one-line"),
+                    ("zero", "zero"),
                 ];
                 if let Some((_, name)) = layouts.iter().find(|(id, _)| matches.get_flag(id)) {
                     return Err(OptionsError::Useless(name, true, "code"));
@@ -155,6 +160,26 @@ impl Mode {
                 sub_files,
                 percent_digits,
             }));
+        }
+
+        if matches.get_flag("zero") {
+            if strict {
+                let layouts = [
+                    ("json", "json"),
+                    ("long", "long"),
+                    ("tree", "tree"),
+                    ("grid", "grid"),
+                    ("oneline", "one-line"),
+                ];
+                if let Some((_, name)) = layouts
+                    .iter()
+                    .find(|(id, _)| matches.value_source(id) == Some(ValueSource::CommandLine))
+                {
+                    return Err(OptionsError::Useless(name, true, "zero"));
+                }
+                Self::strict_check_long_flags(matches, false)?;
+            }
+            return Ok(Self::Zero);
         }
 
         let mut long = matches.get_flag("long");

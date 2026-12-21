@@ -210,7 +210,10 @@ impl Definitions {
 
         if with_ls_colors && let Some(lsc) = &self.ls {
             LSColors(lsc).each_pair(|pair| {
-                if !colours.set_ls(&pair) && !is_builtin_ls_colors_key(pair.key) {
+                if !colours.set_ls(&pair)
+                    && !colours.set_ls_only(&pair)
+                    && !is_builtin_ls_colors_key(pair.key)
+                {
                     globs.push(pair);
                 }
             });
@@ -935,6 +938,26 @@ mod customs_test {
     test!(ls_ca_00: ls "ca=00:mh=0:mi=", exa ""  =>  colours c -> { c.capability = None; c.multi_hardlink = None; c.missing_target = None; });
     test!(exa_ca_00: ls "ca=33:mh=33:mi=33", exa "ca=00:mh=00:mi=0"  =>  colours c -> { c.capability = None; c.multi_hardlink = None; c.missing_target = None; });
     test!(ls_ca_000: ls "ca=000", exa ""  =>  colours c -> { c.capability = Some(Style::default()); });
+    test!(ls_security_indicators: ls "su=37;41:sg=30;43:tw=30;42:ow=34;42:st=37;44", exa "" => colours c -> {
+        c.setuid = Some(nu_ansi_term::Color::White.on(Red));
+        c.setgid = Some(nu_ansi_term::Color::Black.on(Yellow));
+        c.sticky_other_writable = Some(nu_ansi_term::Color::Black.on(Green));
+        c.other_writable = Some(Blue.on(Green));
+        c.sticky = Some(nu_ansi_term::Color::White.on(Blue));
+    });
+    test!(ls_security_indicators_off: ls "su=00:sg=0:tw=:ow=00:st=0", exa "" => colours c -> {
+        c.setuid = None;
+        c.setgid = None;
+        c.sticky_other_writable = None;
+        c.other_writable = None;
+        c.sticky = None;
+    });
+    test!(exa_su_and_tw_keep_perm_meaning: ls "su=37;41:tw=30;42", exa "su=35:tw=31" => colours c -> {
+        c.setuid = Some(nu_ansi_term::Color::White.on(Red));
+        c.sticky_other_writable = Some(nu_ansi_term::Color::Black.on(Green));
+        c.perms().special_user_file = Some(Purple.normal());
+        c.perms().other_write = Some(Red.normal());
+    });
 
     // EZA_COLORS can affect all those colours too:
     test!(exa_di:  ls "", exa "di=32"  =>  colours c -> { c.filekinds().directory    = Some(Green.normal());  });
@@ -1086,7 +1109,7 @@ mod customs_test {
 
     test!(ls_unsupported_indicators: ls "rs=0:no=0:mh=31:do=32:mi=33:su=34:sg=35:ca=36:tw=37:ow=90:st=91:lc=92:rc=93:ec=94", exa "" => exts Vec::<(&str, Style)>::new());
     test!(ls_eza_only_sf_still_glob: ls "sf=38;5;121", exa ""  =>  exts [ ("sf", Fixed(121).normal()) ]);
-    test!(ls_mixed_indicators_and_globs: ls "di=31:su=34:*.rs=32", exa "" => colours c -> { c.filekinds().directory = Some(Red.normal()); }, exts [ ("*.rs", Green.normal()) ]);
+    test!(ls_mixed_indicators_and_globs: ls "di=31:su=34:*.rs=32", exa "" => colours c -> { c.filekinds().directory = Some(Red.normal()); c.setuid = Some(Blue.normal()); }, exts [ ("*.rs", Green.normal()) ]);
 
     #[test]
     fn test_should_reset_styles() {

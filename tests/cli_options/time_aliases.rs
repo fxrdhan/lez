@@ -97,6 +97,31 @@ fn a_file_named_like_a_time_field() {
         rows(&dir, &["-t", "modified", "other_file.txt"]),
         "2020-01-01 12:00 other_file.txt\n"
     );
+    assert_eq!(run(&["-t", "modified"]), "modified\n");
+
+    let mod_dir = TempTestDir::new("time_named_dir");
+    mod_dir.create_dir("modified");
+    let older = mod_dir.create_file("modified/a_old.txt", b"x");
+    let newer = mod_dir.create_file("modified/z_new.txt", b"x");
+    set_times(&older, at(JAN_2020), at(JUN_2021));
+    set_times(&newer, at(JUN_2021), at(JAN_2020));
+    assert_eq!(
+        rows(&mod_dir, &["-t", "modified"]),
+        "2021-06-01 12:00 z_new.txt\n2020-01-01 12:00 a_old.txt\n"
+    );
+    assert_eq!(
+        rows(&mod_dir, &["-t", "modified", "-r"]),
+        "2020-01-01 12:00 a_old.txt\n2021-06-01 12:00 z_new.txt\n"
+    );
+    // When no file/dir named `accessed` exists, `-l -t accessed` still selects
+    // the accessed timestamp field for the current directory.
+    let acc_dir = TempTestDir::new("time_accessed_field");
+    let f = acc_dir.create_file("only.txt", b"x");
+    set_times(&f, at(JAN_2020), at(JUN_2021));
+    assert_eq!(
+        rows(&acc_dir, &["-t", "accessed"]),
+        "2021-06-01 12:00 only.txt\n"
+    );
 
     let missing = lez_in(dir.path())
         .args(["-1", "-t", "does_not_exist_mod"])

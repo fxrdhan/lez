@@ -5,21 +5,38 @@
 
 use serde::Deserialize;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::options::config::config_dir;
 use crate::options::vars::{self, Vars};
 
+/// Upper bound on local configuration file size (1 MiB) so a crafted file in
+/// a working directory cannot exhaust memory.
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
 /// Top-level configuration file schema (supports both TOML and YAML).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "snake_case")]
 pub struct FileConfig {
+    pub config: LocalConfigPolicy,
     pub display: DisplayConfig,
     pub filter: FilterConfig,
     pub git: GitConfig,
     pub icons: IconsConfig,
     pub theme: ThemeConfigSection,
     pub loc: LocConfig,
+}
+
+/// Trust policy for per-directory local config files (`.lez.toml`, `.eza.toml`).
+///
+/// Only honoured when read from the global config file or an explicit config;
+/// local configs cannot grant trust to other directories.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "snake_case")]
+pub struct LocalConfigPolicy {
+    pub allow_local: Option<bool>,
+    pub trusted_dirs: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -204,10 +221,10 @@ impl FileConfig {
         }
     }
 
-    /// Reads a config file lez looked for on its own. `None` when there is
-    /// no file at `path`, so the next candidate is tried; otherwise the
-    /// file's settings, or none after reporting why it could not be read or
-    /// parsed, as for a file given with `--config`.
+    /// Reads a config file lez looked for on its own in the global config
+    /// directory. `None` when there is no file at `path`, so the next candidate
+    /// is tried; otherwise the file's settings, or none after reporting why it
+    /// could not be read or parsed, as for a file given with `--config`.
     fn discover(path: &Path) -> Option<Option<Self>> {
         match fs::read_to_string(path) {
             Ok(content) => Some(Self::parse_reporting(path, &content)),
@@ -218,6 +235,189 @@ impl FileConfig {
                 Some(None)
             }
         }
+    }
+
+    /// Reads a local (per-directory) config file only after verifying it is not
+    /// a symlink, is bounded in size, and on Unix is a regular file owned by
+    /// the current effective UID, not group- or world-writable, and not inside
+    /// a world-writable non-sticky directory.
+    fn discover_local(path: &Path) -> Option<Option<Self>> {
+        let symlink_meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                eprintln!("lez: Failed to read config file {:?}: {e}", path);
+                return Some(None);
+            }
+        };
+
+        if symlink_meta.file_type().is_dir() {
+            return None;
+        }
+        if symlink_meta.file_type().is_symlink() {
+            eprintln!(
+                "lez: Ignoring untrusted local config {:?}: symbolic links are not allowed",
+                path
+            );
+            return Some(None);
+        }
+
+        #[cfg(unix)]
+        if !Self::check_local_unix_metadata(path, &symlink_meta) {
+            return Some(None);
+        }
+
+        let mut open_opts = fs::OpenOptions::new();
+        open_opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_opts.custom_flags(libc::O_NOFOLLOW);
+        }
+
+        let file = match open_opts.open(path) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("lez: Failed to read config file {:?}: {e}", path);
+                return Some(None);
+            }
+        };
+
+        let meta = match file.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("lez: Failed to read config file {:?}: {e}", path);
+                return Some(None);
+            }
+        };
+
+        if !meta.is_file() {
+            eprintln!(
+                "lez: Ignoring untrusted local config {:?}: not a regular file",
+                path
+            );
+            return Some(None);
+        }
+
+        #[cfg(unix)]
+        if !Self::check_local_unix_metadata(path, &meta) {
+            return Some(None);
+        }
+
+        let mut buf = Vec::new();
+        if let Err(e) = file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut buf) {
+            eprintln!("lez: Failed to read config file {:?}: {e}", path);
+            return Some(None);
+        }
+        if (buf.len() as u64) > MAX_CONFIG_BYTES {
+            eprintln!(
+                "lez: Ignoring untrusted local config {:?}: exceeds {} byte limit",
+                path, MAX_CONFIG_BYTES
+            );
+            return Some(None);
+        }
+        let content = match String::from_utf8(buf) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("lez: Failed to read config file {:?}: {e}", path);
+                return Some(None);
+            }
+        };
+
+        Some(Self::parse_reporting(path, &content))
+    }
+
+    #[cfg(unix)]
+    fn check_local_unix_metadata(path: &Path, meta: &fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        // SAFETY: `geteuid` takes no arguments and cannot fail.
+        let euid = unsafe { libc::geteuid() };
+        if meta.uid() != euid {
+            eprintln!(
+                "lez: Ignoring untrusted local config {:?}: not owned by current user",
+                path
+            );
+            return false;
+        }
+        if meta.mode() & 0o022 != 0 {
+            eprintln!(
+                "lez: Ignoring untrusted local config {:?}: file is group- or world-writable",
+                path
+            );
+            return false;
+        }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Ok(dir_meta) = fs::symlink_metadata(parent)
+            && dir_meta.mode() & 0o002 != 0
+            && dir_meta.mode() & 0o1000 == 0
+        {
+            eprintln!(
+                "lez: Ignoring untrusted local config {:?}: parent directory is world-writable without sticky bit",
+                path
+            );
+            return false;
+        }
+        true
+    }
+
+    fn expand_trusted_dir<V: Vars>(entry: &str, vars: &V) -> PathBuf {
+        if let Some(rest) = entry.strip_prefix("~/")
+            && let Some(home) = vars
+                .get(vars::HOME)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| vars.platform_home_dir())
+        {
+            home.join(rest)
+        } else if entry == "~"
+            && let Some(home) = vars
+                .get(vars::HOME)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| vars.platform_home_dir())
+        {
+            home
+        } else {
+            PathBuf::from(entry)
+        }
+    }
+
+    fn is_local_config_allowed<V: Vars>(global: &FileConfig, vars: &V, cwd: &Path) -> bool {
+        if let Some(val) = vars.get(vars::LEZ_ALLOW_LOCAL_CONFIG) {
+            let s = val.to_string_lossy();
+            if s.eq_ignore_ascii_case("1")
+                || s.eq_ignore_ascii_case("true")
+                || s.eq_ignore_ascii_case("yes")
+            {
+                return true;
+            }
+            if s.eq_ignore_ascii_case("0")
+                || s.eq_ignore_ascii_case("false")
+                || s.eq_ignore_ascii_case("no")
+            {
+                return false;
+            }
+        }
+
+        if global.config.allow_local == Some(true) {
+            return true;
+        }
+
+        if let Some(trusted_dirs) = &global.config.trusted_dirs {
+            let resolved_cwd = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+            for entry in trusted_dirs {
+                let candidate = Self::expand_trusted_dir(entry, vars);
+                let resolved_candidate =
+                    fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+                if resolved_cwd.starts_with(&resolved_candidate) {
+                    return true;
+                }
+            }
+        }
+
+        false
     }
 
     fn parse_reporting(path: &Path, content: &str) -> Option<Self> {
@@ -288,25 +488,30 @@ impl FileConfig {
             // The first file there is the one used; one that does not parse
             // is reported rather than passed over for the next.
             if let Some(global_cfg) = candidates.iter().find_map(|path| Self::discover(path)) {
-                config.merge_with(global_cfg.unwrap_or_default());
+                let global_cfg = global_cfg.unwrap_or_default();
+                config.config = global_cfg.config.clone();
+                config.merge_with(global_cfg);
             }
         }
 
         // 3. Discover and load Local (per-directory) config (.lez.toml / .eza.toml)
+        // only when explicitly opted in via LEZ_ALLOW_LOCAL_CONFIG or global [config].
         let cwd_path = cwd.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        let local_candidates = [
-            cwd_path.join(".lez.toml"),
-            cwd_path.join(".lez.yaml"),
-            cwd_path.join(".lez.yml"),
-            cwd_path.join(".eza.toml"),
-            cwd_path.join(".eza.yaml"),
-        ];
+        if Self::is_local_config_allowed(&config, vars, &cwd_path) {
+            let local_candidates = [
+                cwd_path.join(".lez.toml"),
+                cwd_path.join(".lez.yaml"),
+                cwd_path.join(".lez.yml"),
+                cwd_path.join(".eza.toml"),
+                cwd_path.join(".eza.yaml"),
+            ];
 
-        if let Some(local_cfg) = local_candidates
-            .iter()
-            .find_map(|path| Self::discover(path))
-        {
-            config.merge_with(local_cfg.unwrap_or_default());
+            if let Some(local_cfg) = local_candidates
+                .iter()
+                .find_map(|path| Self::discover_local(path))
+            {
+                config.merge_with(local_cfg.unwrap_or_default());
+            }
         }
 
         config

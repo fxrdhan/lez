@@ -85,6 +85,7 @@ pub struct ReadDirOptions<'ig> {
     pub git_ignoring: bool,
     pub deref_links: bool,
     pub total_size: bool,
+    pub one_file_system: bool,
     pub mime_read_contents: bool,
     pub no_system: bool,
     pub no_hidden_attrib: bool,
@@ -167,6 +168,7 @@ impl Dir {
             git_ignoring: opts.git_ignoring,
             deref_links: opts.deref_links,
             total_size: opts.total_size,
+            one_file_system: opts.one_file_system,
             mime_read_contents: opts.mime_read_contents,
         }
     }
@@ -192,7 +194,10 @@ impl Dir {
         visited: &mut HashSet<RecSizeFileId>,
         dot_filter: DotFilter,
         mime_read_contents: bool,
+        root_dev: Option<u64>,
     ) -> (u64, u64) {
+        #[cfg(not(unix))]
+        let _ = root_dev;
         let traversal_filter = if dot_filter.shows_dotfiles() {
             DotFilter::Dotfiles
         } else {
@@ -212,15 +217,19 @@ impl Dir {
         ) {
             if file.is_directory() {
                 #[cfg(unix)]
-                let is_unvisited = file
-                    .metadata()
-                    .is_ok_and(|md| visited.insert((md.dev(), md.ino())));
+                let is_unvisited = file.metadata().is_ok_and(|md| {
+                    root_dev.is_none_or(|rd| md.dev() == rd) && visited.insert((md.dev(), md.ino()))
+                });
                 #[cfg(not(unix))]
                 let is_unvisited = visited.insert(file.path.clone());
 
                 if is_unvisited && let Ok(sub_dir) = Dir::read_dir(file.path.clone()) {
-                    let (dir_size, dir_blocks) =
-                        sub_dir.calculate_recursive_size(visited, dot_filter, mime_read_contents);
+                    let (dir_size, dir_blocks) = sub_dir.calculate_recursive_size(
+                        visited,
+                        dot_filter,
+                        mime_read_contents,
+                        root_dev,
+                    );
                     total_size += dir_size;
                     total_blocks += dir_blocks;
                 }
@@ -296,6 +305,9 @@ pub struct Files<'dir, 'ig, 'hc> {
     /// Whether to calculate the directory size recursively
     total_size: bool,
 
+    /// Whether recursive directory sizes stay on the starting filesystem.
+    one_file_system: bool,
+
     /// Whether to determine MIME types for styling decisions.
     mime_read_contents: bool,
 }
@@ -345,6 +357,7 @@ impl<'dir> Files<'dir, '_, '_> {
                     FileOptions {
                         deref_links: self.deref_links,
                         total_size: self.total_size,
+                        one_file_system: self.one_file_system,
                         mime_read_contents: self.mime_read_contents,
                         filetype: entry.file_type,
                         dot_filter: Some(self.dot_filter),
@@ -412,11 +425,12 @@ impl<'dir, 'hc> Iterator for Files<'dir, '_, 'hc> {
         match self.dots {
             DotsNext::Dot => {
                 self.dots = DotsNext::DotDot;
-                Some(File::new_aa_current(
+                Some(File::new_aa_current_xdev(
                     self.dir,
                     self.total_size,
                     self.mime_read_contents,
                     Some(self.dot_filter),
+                    self.one_file_system,
                 ))
             }
 
@@ -478,7 +492,7 @@ impl DotFilter {
     }
     #[cfg(windows)]
     /// Whether this filter should reveal Windows hidden-attribute entries.
-    fn shows_windows_hidden(self) -> bool {
+    pub(crate) fn shows_windows_hidden(self) -> bool {
         cfg!(windows) && matches!(self, Self::Dotfiles | Self::DotfilesAndDots)
     }
     /// Whether this filter should add dot directories to a listing.
@@ -616,7 +630,7 @@ mod windows_tests {
 /// dropped, leaving `File` to stat the entry when it needs the answer. The
 /// extra stat only falls on FIFOs, sockets and device nodes, which are rare
 /// enough that the saving this is protecting stays intact.
-fn type_worth_trusting(file_type: io::Result<fs::FileType>) -> Option<fs::FileType> {
+pub(crate) fn type_worth_trusting(file_type: io::Result<fs::FileType>) -> Option<fs::FileType> {
     let file_type = file_type.ok()?;
     let ordinary = file_type.is_dir() || file_type.is_file() || file_type.is_symlink();
     ordinary.then_some(file_type)

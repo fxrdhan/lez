@@ -23,6 +23,14 @@ pub const ENABLED: bool = cfg!(any(
     target_os = "freebsd"
 ));
 
+/// Compact summary of extended metadata markers displayed after Unix
+/// permission bits (`@` for extended attributes, `+` for ACLs).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExtendedHints {
+    pub xattrs: bool,
+    pub acl: bool,
+}
+
 #[derive(Debug)]
 pub struct Attribute {
     pub name: String,
@@ -87,6 +95,49 @@ impl FileAttributes for Path {
 #[cfg(target_os = "linux")]
 pub use extended_attrs::translate_selinux_context;
 
+pub fn probe_hints(path: &Path, follow_symlinks: bool, ignore_selinux_only: bool) -> ExtendedHints {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "netbsd",
+        target_os = "freebsd"
+    ))]
+    {
+        extended_attrs::probe_hints(path, follow_symlinks, ignore_selinux_only)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "netbsd",
+        target_os = "freebsd"
+    )))]
+    {
+        let _ = (path, follow_symlinks, ignore_selinux_only);
+        ExtendedHints::default()
+    }
+}
+
+pub fn acl_entries(path: &Path, follow_symlinks: bool) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        extended_attrs::macos_acl_entries(path, follow_symlinks)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, follow_symlinks);
+        Vec::new()
+    }
+}
+
+/// Checks whether a cached Linux extended attribute name represents an ACL.
+#[must_use]
+pub fn is_acl_xattr_name(name: &str) -> bool {
+    matches!(
+        name,
+        "system.posix_acl_access" | "system.posix_acl_default" | "system.nfs4_acl"
+    )
+}
+
 #[cfg(any(
     target_os = "macos",
     target_os = "linux",
@@ -94,7 +145,7 @@ pub use extended_attrs::translate_selinux_context;
     target_os = "freebsd"
 ))]
 mod extended_attrs {
-    use super::Attribute;
+    use super::{Attribute, ExtendedHints};
     use libc::{ERANGE, c_char, c_void, size_t, ssize_t};
     use std::ffi::{CStr, CString, OsStr, OsString};
     use std::io;
@@ -558,6 +609,207 @@ mod extended_attrs {
         res > 0
     }
 
+    #[cfg(target_os = "macos")]
+    mod macos_acl {
+        use std::ffi::{CStr, CString};
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::Path;
+        use std::ptr;
+
+        const ACL_TYPE_EXTENDED: libc::c_int = 0x0000_0100;
+        const ACL_FIRST_ENTRY: libc::c_int = 0;
+
+        unsafe extern "C" {
+            fn acl_get_link_np(
+                path: *const libc::c_char,
+                acl_type: libc::c_int,
+            ) -> *mut libc::c_void;
+            fn acl_get_file(path: *const libc::c_char, acl_type: libc::c_int) -> *mut libc::c_void;
+            fn acl_get_entry(
+                acl: *mut libc::c_void,
+                entry_id: libc::c_int,
+                entry_p: *mut *mut libc::c_void,
+            ) -> libc::c_int;
+            fn acl_to_text(acl: *mut libc::c_void, len_p: *mut libc::ssize_t) -> *mut libc::c_char;
+            fn acl_free(obj_p: *mut libc::c_void) -> libc::c_int;
+        }
+
+        fn fetch_acl(path: &Path, follow_symlinks: bool) -> *mut libc::c_void {
+            let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+                return ptr::null_mut();
+            };
+            // SAFETY: `c_path` is a valid NUL-terminated `CString` and `ACL_TYPE_EXTENDED`
+            // is the documented macOS extended ACL type constant.
+            unsafe {
+                if follow_symlinks {
+                    acl_get_file(c_path.as_ptr(), ACL_TYPE_EXTENDED)
+                } else {
+                    acl_get_link_np(c_path.as_ptr(), ACL_TYPE_EXTENDED)
+                }
+            }
+        }
+
+        pub(super) fn has_acl(path: &Path, follow_symlinks: bool) -> bool {
+            let acl = fetch_acl(path, follow_symlinks);
+            if acl.is_null() {
+                return false;
+            }
+            let mut entry = ptr::null_mut();
+            // SAFETY: `acl` is a non-null handle returned by `acl_get_*` and `entry`
+            // is a valid writable out-pointer; `acl` is always freed below.
+            let found = unsafe { acl_get_entry(acl, ACL_FIRST_ENTRY, &mut entry) == 0 };
+            // SAFETY: `acl` was returned by `acl_get_*` and is released once here.
+            unsafe {
+                acl_free(acl);
+            }
+            found
+        }
+
+        pub(super) fn acl_entries(path: &Path, follow_symlinks: bool) -> Vec<String> {
+            let acl = fetch_acl(path, follow_symlinks);
+            if acl.is_null() {
+                return Vec::new();
+            }
+            let mut len: libc::ssize_t = 0;
+            // SAFETY: `acl` is a non-null handle returned by `acl_get_*` and `len` is
+            // a valid writable out-pointer; both `text_ptr` and `acl` are freed below.
+            let text_ptr = unsafe { acl_to_text(acl, &mut len) };
+            let entries = if !text_ptr.is_null() {
+                // SAFETY: `acl_to_text` returned a non-null NUL-terminated string valid
+                // until `acl_free(text_ptr)` below.
+                let text = unsafe { CStr::from_ptr(text_ptr) }.to_string_lossy();
+                let parsed = text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with("!#acl"))
+                    .map(|line| {
+                        let parts: Vec<&str> = line.split(':').collect();
+                        if parts.len() >= 6 {
+                            format!(
+                                "{}:{} {} {}",
+                                parts[0],
+                                parts[2],
+                                parts[4],
+                                parts[5..].join(":")
+                            )
+                        } else {
+                            line.to_owned()
+                        }
+                    })
+                    .collect();
+                // SAFETY: `text_ptr` was allocated by `acl_to_text` and is no longer borrowed.
+                unsafe {
+                    acl_free(text_ptr.cast());
+                }
+                parsed
+            } else {
+                Vec::new()
+            };
+            // SAFETY: `acl` was returned by `acl_get_*` and is released once here.
+            unsafe {
+                acl_free(acl);
+            }
+            entries
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn probe_hints(
+        path: &Path,
+        follow_symlinks: bool,
+        _ignore_selinux_only: bool,
+    ) -> ExtendedHints {
+        ExtendedHints {
+            xattrs: has_attributes(path, follow_symlinks),
+            acl: macos_acl::has_acl(path, follow_symlinks),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn macos_acl_entries(path: &Path, follow_symlinks: bool) -> Vec<String> {
+        macos_acl::acl_entries(path, follow_symlinks)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn hints_from_raw_names(buffer: &[u8], ignore_selinux_only: bool) -> ExtendedHints {
+        let mut hints = ExtendedHints::default();
+        for raw in buffer.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            let Ok(name) = str::from_utf8(raw) else {
+                hints.xattrs = true;
+                continue;
+            };
+            if super::is_acl_xattr_name(name) {
+                hints.acl = true;
+            } else if ignore_selinux_only && name == "security.selinux" {
+                continue;
+            } else {
+                hints.xattrs = true;
+            }
+            if hints.xattrs && hints.acl {
+                break;
+            }
+        }
+        hints
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn probe_hints(
+        path: &Path,
+        follow_symlinks: bool,
+        ignore_selinux_only: bool,
+    ) -> ExtendedHints {
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return ExtendedHints::default();
+        };
+        let mut buf = [0u8; 256];
+        let res = os::list_xattr(
+            follow_symlinks,
+            c_path.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        );
+        if res == 0 {
+            return ExtendedHints::default();
+        }
+        if res > 0 {
+            let len = (res as usize).min(buf.len());
+            return hints_from_raw_names(&buf[..len], ignore_selinux_only);
+        }
+        if io::Error::last_os_error().raw_os_error() != Some(ERANGE) {
+            return ExtendedHints::default();
+        }
+        let Ok(names) = list_attributes(&c_path, follow_symlinks, os::list_xattr) else {
+            return ExtendedHints::default();
+        };
+        let mut hints = ExtendedHints::default();
+        for name in names {
+            let s = name.to_string_lossy();
+            if super::is_acl_xattr_name(&s) {
+                hints.acl = true;
+            } else if ignore_selinux_only && s == "security.selinux" {
+                continue;
+            } else {
+                hints.xattrs = true;
+            }
+            if hints.xattrs && hints.acl {
+                break;
+            }
+        }
+        hints
+    }
+
+    #[cfg(any(target_os = "netbsd", target_os = "freebsd"))]
+    pub fn probe_hints(
+        path: &Path,
+        follow_symlinks: bool,
+        _ignore_selinux_only: bool,
+    ) -> ExtendedHints {
+        ExtendedHints {
+            xattrs: has_attributes(path, follow_symlinks),
+            acl: false,
+        }
+    }
+
     // Get a vector of all attribute names and values on `path`
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn attributes(path: &Path, follow_symlinks: bool) -> io::Result<Vec<Attribute>> {
@@ -732,10 +984,20 @@ const ATTRIBUTE_DISPLAYS: &[AttributeDisplay] = &[
 ];
 
 #[cfg(target_os = "linux")]
-const ATTRIBUTE_DISPLAYS: &[AttributeDisplay] = &[AttributeDisplay {
-    attribute: "security.capability",
-    display: display_capability,
-}];
+const ATTRIBUTE_DISPLAYS: &[AttributeDisplay] = &[
+    AttributeDisplay {
+        attribute: "security.capability",
+        display: display_capability,
+    },
+    AttributeDisplay {
+        attribute: "system.posix_acl_access",
+        display: display_posix_acl,
+    },
+    AttributeDisplay {
+        attribute: "system.posix_acl_default",
+        display: display_posix_acl,
+    },
+];
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const ATTRIBUTE_DISPLAYS: &[AttributeDisplay] = &[];
@@ -749,6 +1011,47 @@ fn display_capability(attribute: &Attribute) -> Option<String> {
         .as_ref()
         .and_then(|v| capctl::FileCaps::unpack_attrs(v).ok())
         .map(|caps| format!("{caps}"))
+}
+
+#[cfg(target_os = "linux")]
+fn display_posix_acl(attribute: &Attribute) -> Option<String> {
+    attribute.value.as_deref().and_then(decode_posix_acl)
+}
+
+/// Decodes a Linux POSIX ACL xattr binary payload (`posix_acl_xattr_header` v2
+/// followed by `posix_acl_xattr_entry` records) into `getfacl`-style text.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn decode_posix_acl(bytes: &[u8]) -> Option<String> {
+    if bytes.len() < 4 || !(bytes.len() - 4).is_multiple_of(8) {
+        return None;
+    }
+    let version = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+    if version != 2 {
+        return None;
+    }
+    let mut entries = Vec::with_capacity((bytes.len() - 4) / 8);
+    for chunk in bytes[4..].as_chunks::<8>().0 {
+        let tag = u16::from_le_bytes(chunk[0..2].try_into().ok()?);
+        let perm = u16::from_le_bytes(chunk[2..4].try_into().ok()?);
+        let id = u32::from_le_bytes(chunk[4..8].try_into().ok()?);
+        if perm & !0x07 != 0 {
+            return None;
+        }
+        let r = if perm & 0x04 != 0 { 'r' } else { '-' };
+        let w = if perm & 0x02 != 0 { 'w' } else { '-' };
+        let x = if perm & 0x01 != 0 { 'x' } else { '-' };
+        let subject = match tag {
+            0x01 => "user::".to_owned(),
+            0x02 => format!("user:{id}:"),
+            0x04 => "group::".to_owned(),
+            0x08 => format!("group:{id}:"),
+            0x10 => "mask::".to_owned(),
+            0x20 => "other::".to_owned(),
+            _ => return None,
+        };
+        entries.push(format!("{subject}{r}{w}{x}"));
+    }
+    Some(entries.join(", "))
 }
 
 // com.apple.lastuseddate is two 64-bit values representing the seconds and nano seconds
@@ -1194,5 +1497,42 @@ mod test {
             formatted.starts_with("com.apple.lastuseddate: <1970-01-01")
                 || formatted.starts_with("com.apple.lastuseddate: <1969-12-31")
         );
+    }
+
+    #[test]
+    fn test_decode_posix_acl_valid_and_invalid() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&2u32.to_le_bytes()); // POSIX_ACL_XATTR_VERSION
+        for (tag, perm, id) in [
+            (0x01u16, 0x06u16, u32::MAX), // user::rw-
+            (0x02u16, 0x04u16, 1000u32),  // user:1000:r--
+            (0x04u16, 0x04u16, u32::MAX), // group::r--
+            (0x08u16, 0x05u16, 100u32),   // group:100:r-x
+            (0x10u16, 0x05u16, u32::MAX), // mask::r-x
+            (0x20u16, 0x00u16, u32::MAX), // other::---
+        ] {
+            raw.extend_from_slice(&tag.to_le_bytes());
+            raw.extend_from_slice(&perm.to_le_bytes());
+            raw.extend_from_slice(&id.to_le_bytes());
+        }
+        assert_eq!(
+            decode_posix_acl(&raw).as_deref(),
+            Some("user::rw-, user:1000:r--, group::r--, group:100:r-x, mask::r-x, other::---")
+        );
+
+        // Wrong version
+        let mut bad_ver = raw.clone();
+        bad_ver[0] = 1;
+        assert_eq!(decode_posix_acl(&bad_ver), None);
+
+        // Truncated payload
+        assert_eq!(decode_posix_acl(&raw[..7]), None);
+
+        // Unknown tag
+        let mut bad_tag = vec![2, 0, 0, 0, 0x99, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(decode_posix_acl(&bad_tag), None);
+        bad_tag[4] = 0x01;
+        bad_tag[6] = 0x08; // invalid perm bit
+        assert_eq!(decode_posix_acl(&bad_tag), None);
     }
 }

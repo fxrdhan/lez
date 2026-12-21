@@ -114,6 +114,8 @@ fn layout_options(command: clap::Command) -> clap::Command {
             .default_missing_value("both")
             .hide_possible_values(true))
         .arg(arg!(--"follow-symlinks" "drill down into symbolic links that point to directories"))
+        .arg(arg!(--zero "end each output line with NUL, not newline (raw unquoted names)"))
+        .arg(arg!(--"one-file-system" "do not cross filesystem boundaries when recursing or computing total size"))
         .arg(arg!(-w --width <COLS> "set screen width in columns")
             .value_parser(value_parser!(usize)))
         .arg(arg!(--spacing <SPACES> "set number of spaces between columns")
@@ -220,7 +222,9 @@ fn filtering_options(command: clap::Command) -> clap::Command {
         .arg(arg!(--"include-glob" <GLOBS> "glob patterns (pipe-separated) of files to list; directories are always listed")
             .action(clap::ArgAction::Append))
         .arg(arg!(--"git-ignore" "ignore files mentioned in '.gitignore'")
-            .overrides_with("no-git"))
+            .overrides_with_all(["no-git", "no-git-ignore"]))
+        .arg(arg!(--"no-git-ignore" "do not ignore files mentioned in '.gitignore'")
+            .overrides_with("git-ignore"))
         .arg(arg!(--"cachedir-ignore" "ignore directories with a 'CACHEDIR.TAG' file"))
         .arg(arg!(-'W' --"warn-hidden" "print a message showing the number of hidden and ignored items; give twice to always print")
             .action(clap::ArgAction::Count))
@@ -558,11 +562,55 @@ fn is_canonical_time_value(value: &OsString) -> bool {
         .is_some_and(|s| matches!(s, "modified" | "accessed" | "changed" | "created"))
 }
 
+fn has_following_positional(rest: &[OsString], command: &clap::Command) -> bool {
+    let mut j = 0;
+    while j < rest.len() {
+        let s = rest[j].to_string_lossy();
+        if s == "--" {
+            return j + 1 < rest.len();
+        }
+        if let Some(long_part) = s.strip_prefix("--") {
+            if !long_part.contains('=')
+                && let Some(arg) = command.get_arguments().find(|a| {
+                    a.get_long() == Some(long_part)
+                        || a.get_all_aliases()
+                            .is_some_and(|al| al.contains(&long_part))
+                })
+                && arg.get_action().takes_values()
+                && !arg.is_require_equals_set()
+            {
+                j += 1;
+            }
+        } else if s.starts_with('-') && s.len() > 1 {
+            let shorts = &s[1..];
+            if !shorts.contains('=') {
+                let mut chars = shorts.chars();
+                while let Some(c) = chars.next() {
+                    if let Some(arg) = command.get_arguments().find(|a| a.get_short() == Some(c))
+                        && arg.get_action().takes_values()
+                        && !arg.is_require_equals_set()
+                    {
+                        if chars.next().is_none() {
+                            j += 1;
+                        }
+                        break;
+                    }
+                }
+            }
+        } else {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
 fn normalize_short_time_arg(
     arg: &OsString,
     next: Option<&OsString>,
     command: &clap::Command,
     has_non_long_view: bool,
+    has_following_pos: bool,
 ) -> Option<Vec<OsString>> {
     let arg_str = arg.to_str()?;
     if !arg_str.starts_with('-') || arg_str.starts_with("--") || arg_str == "-" {
@@ -580,6 +628,7 @@ fn normalize_short_time_arg(
             && before_t.is_empty()
             && let Some(next) = next
             && is_canonical_time_value(next)
+            && (has_following_pos || std::fs::symlink_metadata(next).is_err())
         {
             return None;
         }
@@ -632,22 +681,27 @@ where
     }) && !has_long;
 
     let mut normalized = Vec::with_capacity(args.len());
-    let mut iter = args.into_iter().peekable();
+    let mut i = 0;
 
-    while let Some(arg) = iter.next() {
+    while i < args.len() {
+        let arg = &args[i];
         if arg == "--" {
-            normalized.push(arg);
-            normalized.extend(iter);
+            normalized.extend_from_slice(&args[i..]);
             break;
         }
 
+        let next = args.get(i + 1);
+        let has_following_pos = args
+            .get(i + 2..)
+            .is_some_and(|rest| has_following_positional(rest, command));
         if let Some(mut expanded) =
-            normalize_short_time_arg(&arg, iter.peek(), command, has_non_long_view)
+            normalize_short_time_arg(arg, next, command, has_non_long_view, has_following_pos)
         {
             normalized.append(&mut expanded);
         } else {
-            normalized.push(arg);
+            normalized.push(arg.clone());
         }
+        i += 1;
     }
 
     normalized

@@ -457,6 +457,25 @@ impl FileFilter {
     /// `--include-glob` is not applied here but by
     /// [`TraversalPolicy`](crate::fs::traversal::TraversalPolicy), which
     /// knows whether links to directories are being followed.
+    /// Single-entry equivalent of [`Self::filter_child_files`] combined with
+    /// [`Self::matches_include_patterns`], used by the `O(1)` streaming fast
+    /// path so filtering rules stay identical.
+    #[must_use]
+    pub fn matches_single_child(
+        &self,
+        file: &File<'_>,
+        is_recurse: bool,
+        follow_links: bool,
+    ) -> bool {
+        self.matches_since(file)
+            && !self.ignore_patterns.is_ignored_path(&file.path, &file.name)
+            && !self
+                .ignore_patterns_caseins
+                .is_ignored_path(&file.path, &file.name)
+            && self.matches_file_type_filters(file, is_recurse)
+            && self.matches_include_patterns(file, follow_links)
+    }
+
     pub fn filter_child_files(&self, is_recurse: bool, files: &mut Vec<File<'_>>) {
         files.retain(|f| self.matches_since(f));
         files.retain(|f| {

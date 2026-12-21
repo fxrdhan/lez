@@ -398,12 +398,22 @@ pub enum ColourRule {
     FileStyle,
     /// A file with capabilities (`ca`).
     Capability,
+    /// A setuid regular file (`LS_COLORS` `su`).
+    Setuid,
+    /// A setgid regular file (`LS_COLORS` `sg`).
+    Setgid,
     /// An executable file (`ex`).
     Executable,
     /// A file with more than one hard link (`mh`).
     MultiHardlink,
     /// A regular file none of the above took: a built-in file type, or `fi`.
     RegularFile,
+    /// A sticky and other-writable directory (`LS_COLORS` `tw`).
+    StickyOtherWritable,
+    /// An other-writable directory (`LS_COLORS` `ow`).
+    OtherWritable,
+    /// A sticky directory (`LS_COLORS` `st`).
+    Sticky,
     MountPoint,
     BtrfsSubvolume,
     Directory,
@@ -858,6 +868,18 @@ impl<C: Colours> FileName<'_, '_, C> {
         use ColourRule as R;
 
         if file.is_file() {
+            #[cfg(unix)]
+            if let Some(style) = self.colours.setuid()
+                && file.is_setuid()
+            {
+                return (style, R::Setuid);
+            }
+            #[cfg(unix)]
+            if let Some(style) = self.colours.setgid()
+                && file.is_setgid()
+            {
+                return (style, R::Setgid);
+            }
             if let Some(custom) = self.colours.custom_file_style(file) {
                 return (custom, R::FileStyle);
             }
@@ -875,6 +897,28 @@ impl<C: Colours> FileName<'_, '_, C> {
                 );
             }
             return (self.colours.colour_file(file), R::RegularFile);
+        }
+
+        #[cfg(unix)]
+        if file.is_directory()
+            && (self.colours.sticky_other_writable().is_some()
+                || self.colours.other_writable().is_some()
+                || self.colours.sticky().is_some())
+        {
+            let sticky = file.is_sticky();
+            let other_writable = file.is_other_writable();
+            if sticky
+                && other_writable
+                && let Some(style) = self.colours.sticky_other_writable()
+            {
+                return (style, R::StickyOtherWritable);
+            }
+            if other_writable && let Some(style) = self.colours.other_writable() {
+                return (style, R::OtherWritable);
+            }
+            if sticky && let Some(style) = self.colours.sticky() {
+                return (style, R::Sticky);
+            }
         }
 
         #[rustfmt::skip]
@@ -1030,6 +1074,26 @@ pub trait Colours: FiletypeColours {
     /// link count comes from `File::links`, which is Unix-only, so the call
     /// site is what carries the `cfg`, not this.
     fn multi_hardlink(&self) -> Option<Style>;
+
+    fn setuid(&self) -> Option<Style> {
+        None
+    }
+
+    fn setgid(&self) -> Option<Style> {
+        None
+    }
+
+    fn sticky_other_writable(&self) -> Option<Style> {
+        None
+    }
+
+    fn other_writable(&self) -> Option<Style> {
+        None
+    }
+
+    fn sticky(&self) -> Option<Style> {
+        None
+    }
 
     /// The style to paint a directory representing a Btrfs subvolume.
     fn btrfs_subvol(&self) -> Style;

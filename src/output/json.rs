@@ -16,13 +16,14 @@ use crate::output::render::{GroupRender, OctalPermissionsRender, UserRender};
 
 use crate::fs::dir_action::DirAction;
 use crate::fs::feature::git::GitCache;
+use crate::fs::feature::xattr::ExtendedHints;
 use crate::fs::fields as f;
 use crate::fs::filter::{FileFilter, FileFilterFlags, GitIgnore};
 use crate::fs::traversal::{AncestorSet, TraversalPolicy};
 use crate::fs::{Dir, DotFilter, File};
 use crate::loc::{CodeContent, LocCounts};
 use crate::output::View;
-use crate::output::details::{self, show_xattr_hint};
+use crate::output::details::{self, show_extended_hints};
 use crate::output::loc_adapter;
 use crate::output::render::{LanguageRender, LocRender, PermissionsPlusRender, TimeRender};
 use crate::output::table::{Column, Environment, Options as TableOptions};
@@ -184,6 +185,7 @@ impl<'a> Render<'a> {
             git_ignoring: self.git_ignoring,
             deref_links: self.deref_links,
             follow_links: self.view.follow_links,
+            one_file_system: self.view.one_file_system,
             total_size: self.total_size,
             mime_read_contents: self.view.mime_read_contents,
             recursing,
@@ -208,10 +210,13 @@ impl<'a> Render<'a> {
                 crate::exits::SUCCESS,
             ),
             (true, dirs_slice, true) => {
-                let visited = AncestorSet::from_dirs(
+                let mut visited = AncestorSet::with_one_file_system(
                     self.view.follow_links,
-                    dirs_slice.iter().map(|d| d.path.as_path()),
+                    self.view.one_file_system,
                 );
+                for d in dirs_slice.iter() {
+                    visited.insert_dir(d.path.as_path());
+                }
                 let (tree, status) =
                     self.build_recursive_directories(dirs_slice, 0, &visited, None, err);
                 (JsonDocument::RecursiveDirectories(tree), status)
@@ -222,10 +227,13 @@ impl<'a> Render<'a> {
             }
             (false, dirs_slice, true) => {
                 let rendered_files = self.build_files(&files);
-                let visited = AncestorSet::from_dirs(
+                let mut visited = AncestorSet::with_one_file_system(
                     self.view.follow_links,
-                    dirs_slice.iter().map(|d| d.path.as_path()),
+                    self.view.one_file_system,
                 );
+                for d in dirs_slice.iter() {
+                    visited.insert_dir(d.path.as_path());
+                }
                 let (directories, status) =
                     self.build_recursive_directories(dirs_slice, 0, &visited, None, err);
                 (
@@ -429,7 +437,10 @@ impl<'a> Render<'a> {
             let node = if let Some(recurse_opts) = recurse_opts {
                 if !recurse_opts.is_too_deep(child_depth) {
                     let mut child_dirs = Vec::new();
-                    let next_ancestors = ancestors.with_dir(&dir_path);
+                    let mut next_ancestors = ancestors.with_dir(&dir_path);
+                    if depth == 0 {
+                        next_ancestors.set_root_dev(&dir_path);
+                    }
 
                     let mut kept_pruned_dirs = false;
                     for f in child_dir_files {
@@ -437,7 +448,7 @@ impl<'a> Render<'a> {
                             debug!("Skipping symlink cycle for {:?}", f.path);
                             continue;
                         }
-                        if policy.is_pruned_submodule(&f) {
+                        if policy.is_pruned_submodule(&f) || next_ancestors.crosses_filesystem(&f) {
                             if !self.file_filter.flags.contains(&FileFilterFlags::OnlyFiles) {
                                 leaf_files.push(f);
                                 kept_pruned_dirs = true;
@@ -516,7 +527,7 @@ impl<'a> Render<'a> {
             table_opts,
             columns,
             self.environment,
-            show_xattr_hint(
+            show_extended_hints(
                 self.opts.details.as_ref().is_some_and(|d| d.indicate_xattr),
                 self.opts.details.as_ref().is_some_and(|d| d.secattr),
                 f,
@@ -583,7 +594,7 @@ impl<'a> JsonFileObject<'a> {
         options: &'a TableOptions,
         columns: Vec<Column>,
         env: &Environment,
-        xattrs: bool,
+        hints: ExtendedHints,
         git: Option<&'a GitCache>,
         code_loc: Option<usize>,
     ) -> Self {
@@ -598,7 +609,7 @@ impl<'a> JsonFileObject<'a> {
         let mut cached_loc: Option<Option<LocCounts>> = None;
         columns
             .iter()
-            .for_each(|c| res.add_column(f, c, env, xattrs, &mut cached_loc));
+            .for_each(|c| res.add_column(f, c, env, hints, &mut cached_loc));
 
         res
     }
@@ -608,10 +619,10 @@ impl<'a> JsonFileObject<'a> {
         f: &File<'_>,
         c: &Column,
         env: &Environment,
-        xattrs: bool,
+        hints: ExtendedHints,
         cached_loc: &mut Option<Option<LocCounts>>,
     ) {
-        if let Some(column) = self.get_column(f, c, env, xattrs, cached_loc) {
+        if let Some(column) = self.get_column(f, c, env, hints, cached_loc) {
             self.internal.push((*c, column));
         }
     }
@@ -621,11 +632,11 @@ impl<'a> JsonFileObject<'a> {
         f: &File<'_>,
         c: &Column,
         env: &Environment,
-        xattrs: bool,
+        hints: ExtendedHints,
         cached_loc: &mut Option<Option<LocCounts>>,
     ) -> Option<String> {
         match c {
-            Column::Permissions => f.permissions_plus(xattrs).render_json(),
+            Column::Permissions => f.permissions_plus(hints).render_json(),
             Column::Timestamp(time_type) => time_type.get_corresponding_time(f).render_json(
                 &self.options.time_format,
                 self.options.use_utc,
@@ -637,9 +648,7 @@ impl<'a> JsonFileObject<'a> {
                 &env.numeric,
             ),
             #[cfg(unix)]
-            Column::User => f
-                .user()
-                .render_json(&*env.lock_users(), self.options.user_format),
+            Column::User => f.user().render_json(env.users(), self.options.user_format),
             Column::GitStatus => Some(self.git_status(f).render_json()),
             #[cfg(unix)]
             Column::Blocksize => f.blocksize().render_json(
@@ -657,9 +666,7 @@ impl<'a> JsonFileObject<'a> {
             ),
             Column::FileFlags => f.flags().render_json(self.options.flags_format),
             #[cfg(unix)]
-            Column::Group => f
-                .group()
-                .render_json(&*env.lock_users(), self.options.user_format),
+            Column::Group => f.group().render_json(env.users(), self.options.user_format),
             #[cfg(unix)]
             Column::Inode => Some(f.inode().render_json()),
             #[cfg(unix)]

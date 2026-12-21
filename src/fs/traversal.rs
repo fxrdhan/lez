@@ -16,20 +16,36 @@ use crate::fs::hidden_count::HiddenCount;
 use crate::fs::{Dir, File, ReadDirOptions};
 
 /// Tracks canonical ancestor directories to detect symlink cycles when
-/// `--follow-symlinks` is active.
+/// `--follow-symlinks` is active, and optionally the starting device ID when
+/// `--one-file-system` is active.
 ///
-/// When `follow_links` is `false`, every operation is a zero-syscall no-op.
+/// When both flags are `false`, every operation is a zero-syscall no-op.
 #[derive(Debug, Clone)]
 pub struct AncestorSet {
     follow_links: bool,
+    #[cfg(unix)]
+    one_file_system: bool,
+    #[cfg(unix)]
+    root_dev: Option<u64>,
     visited: HashSet<PathBuf>,
 }
 
 impl AncestorSet {
     #[must_use]
     pub fn new(follow_links: bool) -> Self {
+        Self::with_one_file_system(follow_links, false)
+    }
+
+    #[must_use]
+    pub fn with_one_file_system(follow_links: bool, one_file_system: bool) -> Self {
+        #[cfg(not(unix))]
+        let _ = one_file_system;
         Self {
             follow_links,
+            #[cfg(unix)]
+            one_file_system,
+            #[cfg(unix)]
+            root_dev: None,
             visited: HashSet::new(),
         }
     }
@@ -63,10 +79,21 @@ impl AncestorSet {
         }
     }
 
+    /// Records the device ID of `path` as the boundary for `--one-file-system`.
+    pub fn set_root_dev(&mut self, path: &Path) {
+        #[cfg(unix)]
+        if self.one_file_system {
+            use std::os::unix::fs::MetadataExt;
+            self.root_dev = std::fs::metadata(path).ok().map(|m| m.dev());
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+    }
+
     #[must_use]
     pub fn with_dir(&self, path: &Path) -> Self {
         if !self.follow_links {
-            return Self::new(false);
+            return self.clone();
         }
         let mut next = self.clone();
         next.insert_dir(path);
@@ -79,6 +106,27 @@ impl AncestorSet {
             && file.is_link()
             && std::fs::canonicalize(&file.path).is_ok_and(|canon| self.visited.contains(&canon))
     }
+
+    /// Whether `file` lives on a different filesystem than the traversal root
+    /// when `--one-file-system` is active.
+    #[must_use]
+    pub fn crosses_filesystem(&self, file: &File<'_>) -> bool {
+        #[cfg(unix)]
+        if self.one_file_system
+            && let Some(root_dev) = self.root_dev
+        {
+            use std::os::unix::fs::MetadataExt;
+            let dev = if self.follow_links && file.is_link() {
+                std::fs::metadata(file.fs_path()).ok().map(|m| m.dev())
+            } else {
+                file.metadata().ok().map(MetadataExt::dev)
+            };
+            return dev.is_some_and(|d| d != root_dev);
+        }
+        #[cfg(not(unix))]
+        let _ = file;
+        false
+    }
 }
 
 /// Canonical directory-reading and recursion-pruning policy shared across
@@ -90,6 +138,7 @@ pub struct TraversalPolicy<'a> {
     pub git_ignoring: bool,
     pub deref_links: bool,
     pub follow_links: bool,
+    pub one_file_system: bool,
     pub total_size: bool,
     pub mime_read_contents: bool,
     pub recursing: bool,
@@ -104,6 +153,7 @@ impl<'a> TraversalPolicy<'a> {
             git_ignoring: self.git_ignoring,
             deref_links: self.deref_links,
             total_size: self.total_size,
+            one_file_system: self.one_file_system,
             mime_read_contents: self.mime_read_contents,
             no_system: self.filter.no_system,
             no_hidden_attrib: self.filter.no_hidden_attrib,
@@ -192,6 +242,38 @@ impl<'a> TraversalPolicy<'a> {
         if ancestors.contains_cycle(file) {
             return false;
         }
+        if ancestors.crosses_filesystem(file) {
+            return false;
+        }
         true
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn crosses_filesystem_honors_root_dev_and_with_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("child");
+        std::fs::create_dir(&path).unwrap();
+        let file = File::from_args(path.clone(), None, None, false, false, false, None);
+        let dev = std::fs::metadata(&path).unwrap().dev();
+
+        let off = AncestorSet::new(false);
+        assert!(!off.crosses_filesystem(&file));
+
+        let mut same = AncestorSet::with_one_file_system(false, true);
+        same.set_root_dev(dir.path());
+        assert!(!same.crosses_filesystem(&file));
+
+        let mut other = AncestorSet::with_one_file_system(false, true);
+        other.root_dev = Some(dev.wrapping_add(1));
+        assert!(other.crosses_filesystem(&file));
+
+        let nested = other.with_dir(&path);
+        assert!(nested.crosses_filesystem(&file));
     }
 }

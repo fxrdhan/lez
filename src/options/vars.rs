@@ -152,6 +152,11 @@ pub static LEZ_CONFIG_FILE: &str = "LEZ_CONFIG_FILE";
 pub static EZA_CONFIG_FILE: &str = "EZA_CONFIG_FILE";
 pub static EXA_CONFIG_FILE: &str = "EXA_CONFIG_FILE";
 
+/// Environment variable controlling whether local per-directory config files
+/// (`.lez.toml`, `.eza.toml`, etc.) are loaded from the current working
+/// directory. Defaults to disabled for security.
+pub static LEZ_ALLOW_LOCAL_CONFIG: &str = "LEZ_ALLOW_LOCAL_CONFIG";
+
 /// Environment variable used to choose a theme from the `themes` folder of
 /// the configuration directory, by name.
 pub static LEZ_THEME: &str = "LEZ_THEME";
@@ -282,6 +287,7 @@ pub mod test {
         pub lez_config_file: OsString,
         pub eza_config_file: OsString,
         pub exa_config_file: OsString,
+        pub lez_allow_local_config: OsString,
         pub quoting_style: OsString,
         pub gnu_quoting_style: OsString,
         pub lez_theme: OsString,
@@ -402,6 +408,9 @@ pub mod test {
                 }
                 "EXA_CONFIG_FILE" if !self.exa_config_file.is_empty() => {
                     Some(self.exa_config_file.clone())
+                }
+                "LEZ_ALLOW_LOCAL_CONFIG" if !self.lez_allow_local_config.is_empty() => {
+                    Some(self.lez_allow_local_config.clone())
                 }
                 "LEZ_QUOTING_STYLE" | "EZA_QUOTING_STYLE" if !self.quoting_style.is_empty() => {
                     Some(self.quoting_style.clone())
@@ -532,6 +541,7 @@ pub mod test {
                 "LEZ_CONFIG_FILE" => self.lez_config_file = value.clone(),
                 "EZA_CONFIG_FILE" => self.eza_config_file = value.clone(),
                 "EXA_CONFIG_FILE" => self.exa_config_file = value.clone(),
+                "LEZ_ALLOW_LOCAL_CONFIG" => self.lez_allow_local_config = value.clone(),
                 "LEZ_QUOTING_STYLE" | "EZA_QUOTING_STYLE" => self.quoting_style = value.clone(),
                 "QUOTING_STYLE" => self.gnu_quoting_style = value.clone(),
                 "LEZ_THEME" => self.lez_theme = value.clone(),
@@ -627,6 +637,9 @@ pub mod test {
             vars.get(EXA_CONFIG_FILE),
             Some(OsString::from("/etc/exa.toml"))
         );
+
+        vars.set(LEZ_ALLOW_LOCAL_CONFIG, &OsString::from("1"));
+        assert_eq!(vars.get(LEZ_ALLOW_LOCAL_CONFIG), Some(OsString::from("1")));
 
         vars.set(XDG_CONFIG_HOME, &OsString::from("/home/user/.config"));
         assert_eq!(

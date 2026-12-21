@@ -7,16 +7,15 @@
 use std::cmp::max;
 use std::ops::Deref;
 use std::sync::OnceLock;
-#[cfg(unix)]
-use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 
 use log::debug;
 
 #[cfg(unix)]
-use crate::fs::accounts::UsersCache;
+use crate::fs::accounts::ConcurrentUsersCache;
 use crate::fs::feature::git::GitCache;
+use crate::fs::feature::xattr::ExtendedHints;
 use crate::fs::{File, fields as f};
 use crate::loc::{CodeContent, LocCounts};
 use crate::output::cell::TextCell;
@@ -419,15 +418,14 @@ pub struct Environment {
 
     /// Mapping cache of user IDs to usernames.
     #[cfg(unix)]
-    pub users: Mutex<UsersCache>,
+    pub users: ConcurrentUsersCache,
 }
 
 impl Environment {
     #[cfg(unix)]
-    pub fn lock_users(&self) -> MutexGuard<'_, UsersCache> {
-        self.users
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    #[must_use]
+    pub fn users(&self) -> &ConcurrentUsersCache {
+        &self.users
     }
 
     /// Loads the number locale and an empty user cache from the host OS.
@@ -437,7 +435,7 @@ impl Environment {
         let numeric = crate::output::numbers::user_numeric();
 
         #[cfg(unix)]
-        let users = Mutex::new(UsersCache::new());
+        let users = ConcurrentUsersCache::new();
 
         Self {
             numeric,
@@ -459,7 +457,7 @@ impl Environment {
     #[must_use]
     pub fn for_tests(numeric: locale::Numeric, time: TimeContext) -> Self {
         #[cfg(unix)]
-        let users = Mutex::new(UsersCache::new());
+        let users = ConcurrentUsersCache::new();
 
         Self {
             numeric,
@@ -573,39 +571,15 @@ impl<'a> Table<'a> {
     pub fn row_for_file(
         &self,
         file: &File<'_>,
-        xattrs: bool,
+        hints: ExtendedHints,
         color_scale_info: Option<ColorScaleInformation>,
     ) -> Row {
-        #[cfg(unix)]
-        let users_guard =
-            if self.columns.contains(&Column::User) || self.columns.contains(&Column::Group) {
-                Some(self.env.lock_users())
-            } else {
-                None
-            };
-
         let mut cached_loc: Option<Option<LocCounts>> = None;
 
         let cells = self
             .columns
             .iter()
-            .map(|&c| {
-                #[cfg(unix)]
-                {
-                    self.display(
-                        file,
-                        c,
-                        xattrs,
-                        color_scale_info,
-                        &mut cached_loc,
-                        users_guard.as_deref(),
-                    )
-                }
-                #[cfg(not(unix))]
-                {
-                    self.display(file, c, xattrs, color_scale_info, &mut cached_loc)
-                }
-            })
+            .map(|&c| self.display(file, c, hints, color_scale_info, &mut cached_loc))
             .collect();
 
         Row { cells }
@@ -625,13 +599,12 @@ impl<'a> Table<'a> {
         &self,
         file: &File<'_>,
         column: Column,
-        xattrs: bool,
+        hints: ExtendedHints,
         color_scale_info: Option<ColorScaleInformation>,
         cached_loc: &mut Option<Option<LocCounts>>,
-        #[cfg(unix)] users_cache: Option<&UsersCache>,
     ) -> TextCell {
         match column {
-            Column::Permissions => file.permissions_plus(xattrs).render(self.theme),
+            Column::Permissions => file.permissions_plus(hints).render(self.theme),
             Column::FileSize => file.size().render(
                 self.theme,
                 self.size_format,
@@ -679,23 +652,21 @@ impl<'a> Table<'a> {
                 &self.env.numeric,
             ),
             #[cfg(unix)]
-            Column::User => {
-                let users = users_cache.expect("users cache must be available for Column::User");
-                file.user()
-                    .render_within(self.theme, users, self.user_format, self.owner_width)
-            }
+            Column::User => file.user().render_within(
+                self.theme,
+                self.env.users(),
+                self.user_format,
+                self.owner_width,
+            ),
             #[cfg(unix)]
-            Column::Group => {
-                let users = users_cache.expect("users cache must be available for Column::Group");
-                file.group().render_within(
-                    self.theme,
-                    users,
-                    self.user_format,
-                    self.group_format,
-                    file.user(),
-                    self.owner_width,
-                )
-            }
+            Column::Group => file.group().render_within(
+                self.theme,
+                self.env.users(),
+                self.user_format,
+                self.group_format,
+                file.user(),
+                self.owner_width,
+            ),
             Column::SecurityContext => file.security_context().render(self.theme),
             Column::FileFlags => file
                 .flags()
@@ -903,8 +874,8 @@ mod tests {
         let mut table = Table::new(&opts, None, &theme, false, &env);
 
         let header = table.header_row();
-        let row_small = table.row_for_file(&small, false, None);
-        let row_big = table.row_for_file(&big, false, None);
+        let row_small = table.row_for_file(&small, ExtendedHints::default(), None);
+        let row_big = table.row_for_file(&big, ExtendedHints::default(), None);
         table.add_widths(&header);
         table.add_widths(&row_small);
         table.add_widths(&row_big);
@@ -943,7 +914,7 @@ mod tests {
         let env = test_env(german);
         let mut table = Table::new(&opts, None, &theme, false, &env);
 
-        let row = table.row_for_file(&file, false, None);
+        let row = table.row_for_file(&file, ExtendedHints::default(), None);
         table.add_widths(&row);
         assert_eq!(table.render(row).strings().to_string(), "1.500  ");
     }
@@ -969,7 +940,7 @@ mod tests {
         table.set_loc_total(Some(4));
 
         let header = table.header_row();
-        let row = table.row_for_file(&file, false, None);
+        let row = table.row_for_file(&file, ExtendedHints::default(), None);
         table.add_widths(&header);
         table.add_widths(&row);
 

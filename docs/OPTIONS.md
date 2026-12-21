@@ -20,6 +20,8 @@ Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) foll
 - **-R**, **--recurse**: recurse into directories
 - **-T**, **--tree**: recurse into directories as a tree
 - **--follow-symlinks**: drill down into symbolic links that point to directories
+- **--zero**: end each output entry with a NUL byte instead of a newline, emitting raw unquoted file names with no colors
+- **--one-file-system**: do not cross filesystem boundaries when recursing or computing `--total-size`
 - **--code[=MODE]**: print lines-of-code summary by language (modes: `lines`, `percent`, `both`)
 - **--json**: output file listing and metadata as structured JSON (described under `JSON OUTPUT` in [`lez(1)`](../man/lez.1.md))
 - **--explain**: list each entry with the rule that chose the colour of its name (a glob in `LS_COLORS` or `LEZ_COLORS`, a theme entry, a built-in file type, `di`, `ex`…) and the one that chose its icon
@@ -63,6 +65,7 @@ Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) foll
 - **--no-hidden-attrib**: do not show entries with the hidden attribute (Windows only)
 - **--no-hidden-links**: do not show hidden profile links and junctions (Windows only)
 - **--git-ignore**: ignore files mentioned in `.gitignore`
+- **--no-git-ignore**: do not ignore files mentioned in `.gitignore` (overrides `--git-ignore` and `[filter] git_ignore = true` while keeping `--git`)
 - **-W**, **--warn-hidden**: print a tally of hidden and gitignored entries; give twice to always print it
 - **--cachedir-ignore**: ignore directories containing a `CACHEDIR.TAG` file
 - **--ignore-submodule-contents**: do not list the contents of Git submodules
@@ -99,8 +102,8 @@ Available when running with `--long` (`-l`):
 - **-X**, **--dereference**: dereference symlinks for file information and sorting
 - **-Z**, **--context**: list each file's security context
 - **-O**, **--flags**: list file flags and attributes (Linux, macOS, BSD, and Windows)
-- **-@**, **--extended**: list each file's extended attributes and sizes
-- **--no-extended**: do not show the `@` marker indicating extended attributes
+- **-@**, **--extended**: list each file's extended attributes, ACL entries, and sizes (marks extended attributes with `@` and ACLs with `+`)
+- **--no-extended**: do not show the `@` or `+` markers indicating extended attributes or ACLs
 - **-e**, **--tags**: list each file's colour tags stored in extended attributes (macOS Finder tags)
 - **--inspect-archives**: list the contents of supported archives (`.tar`, `.zip`) in long view, with each entry's file name coloured by type
 - **--git**: list each file's Git status, if tracked or ignored
