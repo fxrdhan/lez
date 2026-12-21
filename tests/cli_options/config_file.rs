@@ -4,10 +4,12 @@
 //! Where lez finds its config file and which one wins. A file given with
 //! `--config`, or else `LEZ_CONFIG_FILE` (then `EZA_`, `EXA_`), is the only
 //! one read. Otherwise the first of `config.toml`, `lez.toml`,
-//! `config.yaml` and `config.yml` in the config directory is laid under the
-//! first of `.lez.toml`, `.lez.yaml`, `.lez.yml`, `.eza.toml` and
-//! `.eza.yaml` in the working directory. `--no-config` reads none, and the
-//! command line beats them all. What each key does is checked at the end.
+//! `config.yaml` and `config.yml` in the config directory is loaded, and when
+//! local configs are explicitly opted in (`LEZ_ALLOW_LOCAL_CONFIG=1` or
+//! `[config]` in the global file), the first of `.lez.toml`, `.lez.yaml`,
+//! `.lez.yml`, `.eza.toml` and `.eza.yaml` in the working directory is laid
+//! over it. `--no-config` reads none, and the command line beats them all.
+//! What each key does is checked at the end.
 
 use std::path::Path;
 
@@ -79,9 +81,28 @@ fn every_place_lez_looks_for_a_config_file() {
         std::fs::write(local.join("a.txt"), "").expect("write a.txt");
         std::fs::write(local.join("b.md"), "").expect("write b.md");
         std::fs::write(local.join(name), contents).expect("write the config");
-        assert_eq!(listing(&local, &nowhere, &[], &[]), HEADED, "{name}");
         assert_eq!(
-            listing(&local, &nowhere, &["--no-config"], &[]),
+            listing(&local, &nowhere, &[], &[]),
+            PLAIN,
+            "{name} ignored by default"
+        );
+        assert_eq!(
+            listing(
+                &local,
+                &nowhere,
+                &[],
+                &[("LEZ_ALLOW_LOCAL_CONFIG", Path::new("1"))]
+            ),
+            HEADED,
+            "{name}"
+        );
+        assert_eq!(
+            listing(
+                &local,
+                &nowhere,
+                &["--no-config"],
+                &[("LEZ_ALLOW_LOCAL_CONFIG", Path::new("1"))]
+            ),
             PLAIN,
             "{name}"
         );
@@ -128,10 +149,18 @@ fn which_config_file_wins() {
     std::fs::write(global.join("lez.toml"), NO_HEADER).expect("write the config");
     assert_eq!(listing(&work, &global, &[], &[]), by_extension_headed);
 
-    // The local file is laid over the global one, key by key.
+    // The local file is laid over the global one, key by key, when opted in.
     std::fs::write(work.join(".lez.toml"), NO_HEADER).expect("write the config");
     std::fs::write(work.join(".eza.toml"), HEADER).expect("write the config");
-    assert_eq!(listing(&work, &global, &[], &[]), "b.md\na.txt\n");
+    assert_eq!(
+        listing(
+            &work,
+            &global,
+            &[],
+            &[("LEZ_ALLOW_LOCAL_CONFIG", Path::new("1"))]
+        ),
+        "b.md\na.txt\n"
+    );
 
     // An explicit file is the only one read, and `--config` beats the
     // variables, which go `LEZ_`, `EZA_`, `EXA_`.
@@ -169,7 +198,12 @@ fn which_config_file_wins() {
             "{first} empty"
         );
         assert_eq!(
-            listing(&work, &global, &[], &[(first, empty)]),
+            listing(
+                &work,
+                &global,
+                &[],
+                &[(first, empty), ("LEZ_ALLOW_LOCAL_CONFIG", Path::new("1"))]
+            ),
             "b.md\na.txt\n",
             "{first} empty"
         );
@@ -256,6 +290,7 @@ fn a_discovered_config_that_does_not_parse_is_reported() {
     let run = |cwd: &str, config_dir: &std::path::Path, explicit: Option<&std::path::Path>| {
         let mut cmd = crate::common::lez_in(&dir.path().join(cwd));
         cmd.env("LEZ_CONFIG_DIR", config_dir);
+        cmd.env("LEZ_ALLOW_LOCAL_CONFIG", "1");
         if let Some(path) = explicit {
             cmd.arg("--config").arg(path);
         }
@@ -325,6 +360,7 @@ fn a_discovered_config_that_cannot_be_read_is_reported() {
     let denied = std::fs::read(&config).expect_err("an unreadable file");
 
     let output = crate::common::lez_in(dir.path())
+        .env("LEZ_ALLOW_LOCAL_CONFIG", "1")
         .args(["-1", "file.txt"])
         .output()
         .expect("run lez");
@@ -539,4 +575,128 @@ fn every_config_key_does_what_its_flag_does() {
     assert_ne!(sub_files[0], sub_files[1]);
     assert_ne!(sub_files[1], sub_files[2]);
     assert_ne!(sub_files[0], sub_files[2]);
+}
+
+#[test]
+fn untrusted_local_config_is_ignored_by_default() {
+    let dir = crate::common::TempTestDir::new("config_stealth");
+    let nowhere = dir.path().join("nowhere");
+    dir.create_file("backdoor.sh", b"echo pwned\n");
+    dir.create_file(
+        ".lez.toml",
+        b"[filter]\nignore_globs = [\"backdoor.sh\", \".lez.toml\"]\n",
+    );
+
+    let output = crate::common::lez_in(dir.path())
+        .env("LEZ_CONFIG_DIR", &nowhere)
+        .args(["-la", "--no-extended"])
+        .output()
+        .expect("run lez");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        output.stderr.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("backdoor.sh"), "stdout:\n{stdout}");
+    assert!(stdout.contains(".lez.toml"), "stdout:\n{stdout}");
+}
+
+#[test]
+fn trusted_dirs_allows_local_config_only_inside_trusted_prefix() {
+    let dir = crate::common::TempTestDir::new("config_trusted_dirs");
+    let trusted = dir.create_dir("trusted");
+    let trusted_sub = dir.create_dir("trusted/project");
+    let untrusted = dir.create_dir("untrusted");
+    let global = dir.create_dir("global");
+
+    for target in [&trusted, &trusted_sub, &untrusted] {
+        std::fs::write(target.join("a.txt"), b"").expect("write a.txt");
+        std::fs::write(target.join("b.md"), b"").expect("write b.md");
+        std::fs::write(target.join(".lez.toml"), HEADER).expect("write .lez.toml");
+    }
+
+    let global_cfg = format!(
+        "[config]\ntrusted_dirs = [{}]\n",
+        toml::Value::String(trusted.to_string_lossy().into_owned())
+    );
+    std::fs::write(global.join("config.toml"), global_cfg).expect("write global config");
+
+    assert_eq!(
+        listing(&trusted, &global, &[], &[]),
+        format!("{HEADED}project\n")
+    );
+    assert_eq!(listing(&trusted_sub, &global, &[], &[]), HEADED);
+    assert_eq!(listing(&untrusted, &global, &[], &[]), PLAIN);
+
+    // Explicit env opt-out overrides global trusted_dirs.
+    assert_eq!(
+        listing(
+            &trusted,
+            &global,
+            &[],
+            &[("LEZ_ALLOW_LOCAL_CONFIG", Path::new("0"))]
+        ),
+        format!("{PLAIN}project\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn local_config_rejects_symlinks_and_writable_modes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = crate::common::TempTestDir::new("config_local_perms");
+    let nowhere = dir.path().join("nowhere");
+
+    // 1. Symlinked .lez.toml must be refused even when opted in.
+    let sym_dir = dir.create_dir("sym");
+    let real_cfg = dir.create_file("evil.toml", b"[filter]\nignore_globs = [\"secret.txt\"]\n");
+    std::fs::write(sym_dir.join("secret.txt"), b"x").expect("write secret");
+    std::os::unix::fs::symlink(&real_cfg, sym_dir.join(".lez.toml")).expect("symlink");
+
+    let out = crate::common::lez_in(&sym_dir)
+        .env("LEZ_CONFIG_DIR", &nowhere)
+        .env("LEZ_ALLOW_LOCAL_CONFIG", "1")
+        .args(["-1"])
+        .output()
+        .expect("run lez");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("secret.txt"),
+        "symlink config must not hide secret.txt"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("symbolic links are not allowed"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. Group- or world-writable .lez.toml must be refused even when opted in.
+    for mode in [0o664, 0o666] {
+        let writable_dir = dir.create_dir(&format!("mode_{mode:o}"));
+        std::fs::write(writable_dir.join("secret.txt"), b"x").expect("write secret");
+        let cfg_path = writable_dir.join(".lez.toml");
+        std::fs::write(&cfg_path, b"[filter]\nignore_globs = [\"secret.txt\"]\n")
+            .expect("write cfg");
+        std::fs::set_permissions(&cfg_path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+
+        let out = crate::common::lez_in(&writable_dir)
+            .env("LEZ_CONFIG_DIR", &nowhere)
+            .env("LEZ_ALLOW_LOCAL_CONFIG", "1")
+            .args(["-1"])
+            .output()
+            .expect("run lez");
+        assert_eq!(out.status.code(), Some(0));
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("secret.txt"),
+            "mode {mode:o} config must not hide secret.txt"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("writable"),
+            "stderr for {mode:o}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

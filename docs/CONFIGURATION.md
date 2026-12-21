@@ -18,7 +18,7 @@ From highest to lowest priority:
 
 1. **CLI flag**: `--config <PATH>` (or `--no-config` to skip all config files)
 2. **Environment variable**: `LEZ_CONFIG_FILE`
-3. **Per-directory (local) config**: `.lez.toml`, `.lez.yaml`, `.lez.yml`, `.eza.toml`, or `.eza.yaml` in the current working directory
+3. **Per-directory (local) config** *(disabled by default for security)*: `.lez.toml`, `.lez.yaml`, `.lez.yml`, `.eza.toml`, or `.eza.yaml` in the current working directory. Loaded only when explicitly opted in via `LEZ_ALLOW_LOCAL_CONFIG=1` or `[config]` (`allow_local = true` or `trusted_dirs = [...]`) in the global config file. Local configs must not be symlinks, must be at most 1 MiB, and on Unix must be regular files owned by the current effective UID, not group- or world-writable, and not inside a world-writable non-sticky directory.
 4. **Global config**: `config.toml`, `lez.toml`, `config.yaml`, or `config.yml` in the configuration directory (`$LEZ_CONFIG_DIR`, then `$XDG_CONFIG_HOME/lez`, otherwise `~/.config/lez` on Linux, `~/Library/Application Support/lez` on macOS, or `%APPDATA%\lez` on Windows)
 5. **Built-in defaults**
 
@@ -49,6 +49,7 @@ Most `lez`-specific variables follow the lookup order `LEZ_*`, then `EZA_*`, the
 | Variable | Description |
 | --- | --- |
 | `LEZ_CONFIG_FILE` / `EZA_CONFIG_FILE` / `EXA_CONFIG_FILE` | Explicit path to a configuration file (`.toml`, `.yaml`, or `.yml`). |
+| `LEZ_ALLOW_LOCAL_CONFIG` | Opt in (`1`, `true`, `yes`) or explicitly disable (`0`, `false`, `no`) loading per-directory config files such as `.lez.toml` from the current working directory (default: disabled). |
 | `LEZ_CONFIG_DIR` / `EZA_CONFIG_DIR` | Directory containing `config.toml` and `theme.yml` (default: `$XDG_CONFIG_HOME/lez`, or OS config directory). |
 | `LEZ_THEME` / `EZA_THEME` | Name of a theme in the `themes/` folder of the configuration directory, replacing `theme.yml` (`--theme` overrides it). |
 | `LEZ_COLORS` / `EZA_COLORS` / `EXA_COLORS` / `LS_COLORS` | Colour and extension styling using ANSI escape codes. `LS_COLORS` is ignored when a theme file is loaded; `LEZ_COLORS` and `EZA_COLORS` still layer over the theme. |
