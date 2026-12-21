@@ -77,9 +77,9 @@ struct DirIdentity {
     stamps: (Option<SystemTime>, Option<SystemTime>),
 }
 
-// Maps a (directory identity, shows_dotfiles) => (size_in_bytes, size_in_blocks)
+// Maps a (directory identity, shows_dotfiles, one_file_system) => (size_in_bytes, size_in_blocks)
 // For windows, size_in_blocks is always 0
-type DirectorySizes = HashMap<(DirIdentity, bool), (u64, u64)>;
+type DirectorySizes = HashMap<(DirIdentity, bool, bool), (u64, u64)>;
 
 // Mutex::new is const but HashMap::new is not const requiring us to use lazy
 // initialization.
@@ -183,6 +183,9 @@ pub struct File<'dir> {
     /// instead.
     pub deref_links: bool,
 
+    /// Whether recursive directory size traversal stays on one filesystem.
+    pub one_file_system: bool,
+
     /// Whether to determine MIME types for styling decisions.
     pub mime_read_contents: bool,
 
@@ -261,6 +264,7 @@ fn follow_instead_of_stating_the_link(path: &std::path::Path) -> bool {
 pub struct FileOptions {
     pub deref_links: bool,
     pub total_size: bool,
+    pub one_file_system: bool,
     pub mime_read_contents: bool,
     pub filetype: Option<std::fs::FileType>,
     pub dot_filter: Option<super::DotFilter>,
@@ -287,6 +291,7 @@ impl<'dir> File<'dir> {
             FileOptions {
                 deref_links,
                 total_size,
+                one_file_system: false,
                 mime_read_contents,
                 filetype,
                 dot_filter: None,
@@ -307,6 +312,7 @@ impl<'dir> File<'dir> {
         let FileOptions {
             deref_links,
             total_size,
+            one_file_system,
             mime_read_contents,
             filetype,
             dot_filter,
@@ -338,6 +344,7 @@ impl<'dir> File<'dir> {
             deref_links,
             recursive_size,
             filetype,
+            one_file_system,
             mime_read_contents,
             dot_filter,
             metadata: OnceLock::new(),
@@ -361,6 +368,7 @@ impl<'dir> File<'dir> {
         total_size: bool,
         mime_read_contents: bool,
         dot_filter: Option<super::DotFilter>,
+        one_file_system: bool,
     ) -> File<'dir> {
         let ext = File::ext_from_name(name);
 
@@ -380,6 +388,7 @@ impl<'dir> File<'dir> {
             is_all_all,
             deref_links: false,
             recursive_size,
+            one_file_system,
             mime_read_contents,
             dot_filter,
             metadata: OnceLock::new(),
@@ -404,6 +413,23 @@ impl<'dir> File<'dir> {
         mime_read_contents: bool,
         dot_filter: Option<super::DotFilter>,
     ) -> File<'dir> {
+        Self::new_aa_current_xdev(
+            parent_dir,
+            total_size,
+            mime_read_contents,
+            dot_filter,
+            false,
+        )
+    }
+
+    #[must_use]
+    pub(crate) fn new_aa_current_xdev(
+        parent_dir: &'dir Dir,
+        total_size: bool,
+        mime_read_contents: bool,
+        dot_filter: Option<super::DotFilter>,
+        one_file_system: bool,
+    ) -> File<'dir> {
         File::new_aa(
             parent_dir.path.clone(),
             parent_dir,
@@ -411,6 +437,7 @@ impl<'dir> File<'dir> {
             total_size,
             mime_read_contents,
             dot_filter,
+            one_file_system,
         )
     }
 
@@ -429,6 +456,7 @@ impl<'dir> File<'dir> {
             false,
             mime_read_contents,
             dot_filter,
+            false,
         )
     }
 
@@ -1010,6 +1038,7 @@ impl<'dir> File<'dir> {
                     extra,
                     lookup_path: Some(Box::new(absolute_path)),
                     recursive_size: RecursiveSize::None,
+                    one_file_system: self.one_file_system,
                     mime_read_contents: self.mime_read_contents,
                     dot_filter: self.dot_filter,
                 };
@@ -1243,7 +1272,8 @@ impl<'dir> File<'dir> {
         // Without an identity the size is computed but not cached: sharing
         // one key between every directory that could not be identified would
         // hand one directory's total to the next.
-        let cache_key = directory_identity(self.fs_path()).map(|id| (id, shows_dotfiles));
+        let cache_key =
+            directory_identity(self.fs_path()).map(|id| (id, shows_dotfiles, self.one_file_system));
 
         if let Some(key) = &cache_key
             && let Some(size) = DIRECTORY_SIZE_CACHE
@@ -1256,20 +1286,30 @@ impl<'dir> File<'dir> {
 
         let mut visited = HashSet::new();
         #[cfg(unix)]
-        if let Ok(md) = self.metadata() {
-            visited.insert((md.dev(), md.ino()));
-        }
+        let root_dev = self
+            .metadata()
+            .ok()
+            .map(|md| {
+                visited.insert((md.dev(), md.ino()));
+                md.dev()
+            })
+            .filter(|_| self.one_file_system);
         #[cfg(not(unix))]
-        {
+        let root_dev: Option<u64> = {
             visited.insert(self.fs_path().to_path_buf());
-        }
+            None
+        };
 
         let Ok(dir) = Dir::read_dir(self.fs_path().to_path_buf()) else {
             return RecursiveSize::Unknown;
         };
 
-        let (size, blocks) =
-            dir.calculate_recursive_size(&mut visited, dot_filter, self.mime_read_contents);
+        let (size, blocks) = dir.calculate_recursive_size(
+            &mut visited,
+            dot_filter,
+            self.mime_read_contents,
+            root_dev,
+        );
 
         if let Some(key) = cache_key {
             DIRECTORY_SIZE_CACHE

@@ -119,9 +119,46 @@ pub fn collect_input_paths<R: Read>(
 enum ListingMode<'a> {
     Grid(&'a grid::Options),
     Lines,
+    Zero,
     Explain(&'a explain::Options),
     Details(&'a details::Options),
     GridDetails(&'a grid_details::Options),
+}
+
+fn write_raw_os_str<W: Write>(w: &mut W, os_str: &OsStr) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        w.write_all(os_str.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        w.write_all(os_str.to_string_lossy().as_bytes())
+    }
+}
+
+fn write_zero_entry<W: Write>(
+    w: &mut W,
+    file: &File<'_>,
+    absolute: file_name::Absolute,
+) -> io::Result<()> {
+    let owned: Option<OsString> = match absolute {
+        file_name::Absolute::On => std::env::current_dir()
+            .ok()
+            .map(|p| path_clean::clean(p.join(&file.path)).into_os_string()),
+        file_name::Absolute::Follow if file.is_link() && file.deref_links => file
+            .path_with_resolved_parent()
+            .map(PathBuf::into_os_string),
+        file_name::Absolute::Follow => file.absolute_path().map(|p| p.as_os_str().to_owned()),
+        file_name::Absolute::Off => None,
+    };
+    let os_str: &OsStr = match owned.as_deref() {
+        Some(s) => s,
+        None if file.parent_dir.is_none() => file.path.as_os_str(),
+        None => file.name_os(),
+    };
+    write_raw_os_str(w, os_str)?;
+    w.write_all(b"\0")
 }
 
 enum StreamError {
@@ -258,7 +295,10 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
             exit_status = print_files_status;
         }
 
-        let ancestors = AncestorSet::new(self.options.view.follow_links);
+        let ancestors = AncestorSet::with_one_file_system(
+            self.options.view.follow_links,
+            self.options.view.one_file_system,
+        );
         self.print_dirs(dirs, no_files, is_only_dir, exit_status, 0, &ancestors)
     }
 
@@ -366,6 +406,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 FileOptions {
                     deref_links: self.options.view.deref_links,
                     total_size: self.options.view.total_size,
+                    one_file_system: self.options.view.one_file_system,
                     mime_read_contents: self.options.view.mime_read_contents,
                     filetype: None,
                     dot_filter: Some(self.options.filter.dot_filter),
@@ -429,8 +470,6 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         depth: usize,
         ancestors: &AncestorSet,
     ) -> io::Result<i32> {
-        let quote_style = self.options.view.file_style.quote_style;
-
         let mut denied_dirs = vec![];
 
         // Set when this call — or any recursive call below it — had to skip a
@@ -476,24 +515,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
 
             // Put a gap between directories, or between the list of files and
             // the first directory.
-            if first {
-                first = false;
-            } else {
-                writeln!(&mut self.writer)?;
-            }
-
-            if !is_only_dir {
-                let mut bits = Vec::new();
-                escape::escape_with_quote_style(
-                    &dir.path,
-                    &mut bits,
-                    Style::default(),
-                    Style::default(),
-                    self.theme.ui.quote(),
-                    quote_style,
-                );
-                writeln!(&mut self.writer, "{}:", ANSIStrings(&bits))?;
-            }
+            self.write_dir_header(&dir.path, &mut first, is_only_dir)?;
 
             let recursing = self.options.dir_action.recurse_options().is_some();
             let policy = TraversalPolicy {
@@ -502,6 +524,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 git_ignoring: self.options.filter.git_ignore == GitIgnore::CheckAndIgnore,
                 deref_links: self.options.view.deref_links,
                 follow_links: self.options.view.follow_links,
+                one_file_system: self.options.view.one_file_system,
                 total_size: self.options.view.total_size,
                 mime_read_contents: self.options.view.mime_read_contents,
                 recursing,
@@ -512,7 +535,10 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
             if let Some(recurse_opts) = self.options.dir_action.recurse_options() {
                 let child_depth = depth + 1;
                 if !recurse_opts.tree && !recurse_opts.is_too_deep(child_depth) {
-                    let next_ancestors = ancestors.with_dir(&dir.path);
+                    let mut next_ancestors = ancestors.with_dir(&dir.path);
+                    if depth == 0 {
+                        next_ancestors.set_root_dev(&dir.path);
+                    }
                     let child_dirs = children
                         .iter()
                         .filter(|f| {
@@ -591,7 +617,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
     /// Whether directory entries can be streamed directly from `read_dir` in
     /// `O(1)` memory without buffering `Vec<Entry>` or `Vec<File>`.
     fn can_stream_dir(&self) -> bool {
-        matches!(self.options.view.mode, Mode::Lines)
+        matches!(self.options.view.mode, Mode::Lines | Mode::Zero)
             && self.theme.plain
             && self.options.filter.sort_field == SortField::Unsorted
             && !self.options.filter.is_reverse()
@@ -616,6 +642,18 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         first: &mut bool,
         is_only_dir: bool,
     ) -> io::Result<()> {
+        if matches!(self.options.view.mode, Mode::Zero) {
+            if *first {
+                *first = false;
+            } else {
+                self.writer.write_all(b"\0")?;
+            }
+            if !is_only_dir {
+                write_raw_os_str(&mut self.writer, dir_path.as_os_str())?;
+                self.writer.write_all(b":\0")?;
+            }
+            return Ok(());
+        }
         if *first {
             *first = false;
         } else {
@@ -671,6 +709,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         let file_opts_base = FileOptions {
             deref_links: self.options.view.deref_links,
             total_size: self.options.view.total_size,
+            one_file_system: self.options.view.one_file_system,
             mime_read_contents: self.options.view.mime_read_contents,
             filetype: None,
             dot_filter: Some(dot_filter),
@@ -728,15 +767,24 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 continue;
             }
 
-            let name_cell = self
-                .options
-                .view
-                .file_style
-                .for_file(&file, &self.theme)
-                .with_mount_details(false)
-                .paint();
-            writeln!(&mut self.writer, "{}", ANSIStrings(&name_cell))
+            if matches!(self.options.view.mode, Mode::Zero) {
+                write_zero_entry(
+                    &mut self.writer,
+                    &file,
+                    self.options.view.file_style.absolute,
+                )
                 .map_err(StreamError::Write)?;
+            } else {
+                let name_cell = self
+                    .options
+                    .view
+                    .file_style
+                    .for_file(&file, &self.theme)
+                    .with_mount_details(false)
+                    .paint();
+                writeln!(&mut self.writer, "{}", ANSIStrings(&name_cell))
+                    .map_err(StreamError::Write)?;
+            }
         }
         Ok(())
     }
@@ -784,6 +832,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         let listing_mode = match mode {
             Mode::Grid(opts) => ListingMode::Grid(opts),
             Mode::Lines => ListingMode::Lines,
+            Mode::Zero => ListingMode::Zero,
             Mode::Explain(opts) => ListingMode::Explain(opts),
             Mode::Details(opts) => ListingMode::Details(opts),
             Mode::GridDetails(opts) => ListingMode::GridDetails(opts),
@@ -834,6 +883,13 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                 r.render(&mut self.writer).map(|()| exits::SUCCESS)
             }
 
+            (ListingMode::Zero, _) => {
+                for file in &files {
+                    write_zero_entry(&mut self.writer, file, file_style.absolute)?;
+                }
+                Ok(exits::SUCCESS)
+            }
+
             (ListingMode::Explain(opts), _) => {
                 let r = explain::Render {
                     files,
@@ -864,6 +920,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                     git_repos,
                     summary,
                     total_entries: *total_entries,
+                    one_file_system: self.options.view.one_file_system,
                     env: &self.env,
                 };
                 r.render(&mut self.writer, &mut self.err_writer)
@@ -918,6 +975,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
                     git_repos,
                     summary,
                     total_entries: *total_entries,
+                    one_file_system: self.options.view.one_file_system,
                     env: &self.env,
                 };
                 r.render(&mut self.writer, &mut self.err_writer)

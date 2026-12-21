@@ -185,6 +185,7 @@ impl<'a> Render<'a> {
             git_ignoring: self.git_ignoring,
             deref_links: self.deref_links,
             follow_links: self.view.follow_links,
+            one_file_system: self.view.one_file_system,
             total_size: self.total_size,
             mime_read_contents: self.view.mime_read_contents,
             recursing,
@@ -209,10 +210,13 @@ impl<'a> Render<'a> {
                 crate::exits::SUCCESS,
             ),
             (true, dirs_slice, true) => {
-                let visited = AncestorSet::from_dirs(
+                let mut visited = AncestorSet::with_one_file_system(
                     self.view.follow_links,
-                    dirs_slice.iter().map(|d| d.path.as_path()),
+                    self.view.one_file_system,
                 );
+                for d in dirs_slice.iter() {
+                    visited.insert_dir(d.path.as_path());
+                }
                 let (tree, status) =
                     self.build_recursive_directories(dirs_slice, 0, &visited, None, err);
                 (JsonDocument::RecursiveDirectories(tree), status)
@@ -223,10 +227,13 @@ impl<'a> Render<'a> {
             }
             (false, dirs_slice, true) => {
                 let rendered_files = self.build_files(&files);
-                let visited = AncestorSet::from_dirs(
+                let mut visited = AncestorSet::with_one_file_system(
                     self.view.follow_links,
-                    dirs_slice.iter().map(|d| d.path.as_path()),
+                    self.view.one_file_system,
                 );
+                for d in dirs_slice.iter() {
+                    visited.insert_dir(d.path.as_path());
+                }
                 let (directories, status) =
                     self.build_recursive_directories(dirs_slice, 0, &visited, None, err);
                 (
@@ -430,7 +437,10 @@ impl<'a> Render<'a> {
             let node = if let Some(recurse_opts) = recurse_opts {
                 if !recurse_opts.is_too_deep(child_depth) {
                     let mut child_dirs = Vec::new();
-                    let next_ancestors = ancestors.with_dir(&dir_path);
+                    let mut next_ancestors = ancestors.with_dir(&dir_path);
+                    if depth == 0 {
+                        next_ancestors.set_root_dev(&dir_path);
+                    }
 
                     let mut kept_pruned_dirs = false;
                     for f in child_dir_files {
@@ -438,7 +448,7 @@ impl<'a> Render<'a> {
                             debug!("Skipping symlink cycle for {:?}", f.path);
                             continue;
                         }
-                        if policy.is_pruned_submodule(&f) {
+                        if policy.is_pruned_submodule(&f) || next_ancestors.crosses_filesystem(&f) {
                             if !self.file_filter.flags.contains(&FileFilterFlags::OnlyFiles) {
                                 leaf_files.push(f);
                                 kept_pruned_dirs = true;

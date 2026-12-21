@@ -216,6 +216,7 @@ impl<'a> Render<'a> {
                 git_repos,
                 summary: false,
                 total_entries: false,
+                one_file_system: false,
                 env,
             };
             return r.render(w, err);

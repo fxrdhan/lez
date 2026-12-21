@@ -27,6 +27,8 @@ mod ls_compatible_v;
 mod man_pages;
 #[path = "cli_options/mime_types.rs"]
 mod mime_types;
+#[path = "cli_options/new_ls_flags.rs"]
+mod new_ls_flags;
 #[path = "cli_options/optional_values.rs"]
 mod optional_values;
 #[path = "cli_options/options_hardening.rs"]

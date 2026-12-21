@@ -33,6 +33,8 @@ export extern "eza" [
     --no-symlink-targets       # Do not show symlink targets
     --summary                  # Display total summary statistics of entries
     --follow-symlinks          # Drill down into symbolic links that point to directories
+    --zero                     # End each output line with NUL, not newline (raw unquoted names)
+    --one-file-system          # Do not cross filesystem boundaries when recursing or computing total size
     --group-directories-first  # Sort directories before other files
     --group-directories-last   # Sort directories after other files
     --group-dotfiles-first     # Sort dotfiles before other files
@@ -41,6 +43,7 @@ export extern "eza" [
     --warn-hidden(-W)          # Print a tally of hidden and ignored items; twice to always print
     --no-extended              # Do not show a marker if a file's extended attributes exist
     --git-ignore               # Ignore files mentioned in '.gitignore'
+    --no-git-ignore            # Do not ignore files mentioned in '.gitignore'
     --cachedir-ignore          # Ignore directories with a 'CACHEDIR.TAG' file
     --since: string            # Filter and display only files created or modified within duration window
     --all(-a)                  # Show hidden and 'dot' files. Use this twice to also show the '.' and '..' directories

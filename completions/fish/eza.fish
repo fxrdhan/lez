@@ -83,6 +83,8 @@ complete -c eza -l hyperlink -d "When to display entries as hyperlinks" -x -n "_
   never\t'Never display entries as hyperlinks'
 "
 complete -c eza -l follow-symlinks -d "Drill down into symbolic links that point to directories"
+complete -c eza -l zero -d "End each output line with NUL, not newline (raw unquoted names)"
+complete -c eza -l one-file-system -d "Do not cross filesystem boundaries when recursing or computing total size"
 complete -c eza -l absolute -d "Display entries with their absolute path"
 complete -c eza -l absolute -d "Display entries with their absolute path" -x -n "__eza_value_follows_an_equals_sign" -a "
   on\t'Show absolute path for listed entries'
@@ -102,6 +104,7 @@ complete -c eza -l ignore-submodule-contents -d "Do not list contents of submodu
 complete -c eza -s W -l warn-hidden -d "Print a tally of hidden and ignored items; twice to always print"
 complete -c eza -l no-extended -d "Do not show a marker if a file's extended attributes exist"
 complete -c eza -l git-ignore -d "Ignore files mentioned in '.gitignore'"
+complete -c eza -l no-git-ignore -d "Do not ignore files mentioned in '.gitignore'"
 complete -c eza -l cachedir-ignore -d "Ignore directories with a 'CACHEDIR.TAG' file"
 complete -c eza -l since -d "Filter and display only files created or modified within duration window" -r
 complete -c eza -s a -l all -d "Show hidden and 'dot' files. Use this twice to also show the '.' and '..' directories"

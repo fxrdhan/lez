@@ -250,6 +250,7 @@ fn update_information_recursively(
             git_ignoring,
             deref_links: false,
             follow_links: false,
+            one_file_system: false,
             total_size: false,
             mime_read_contents: false,
             recursing: r.is_some(),

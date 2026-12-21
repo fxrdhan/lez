@@ -40,6 +40,7 @@ pub struct View {
     pub file_style: file_name::Options,
     pub deref_links: bool,
     pub follow_links: bool,
+    pub one_file_system: bool,
     pub total_size: bool,
     pub total_entries: bool,
     pub summary: bool,
@@ -54,6 +55,8 @@ pub enum Mode {
     Details(details::Options),
     GridDetails(grid_details::Options),
     Lines,
+    /// `--zero`: raw NUL-terminated entry names with no quoting or colours.
+    Zero,
     /// The `--code` lines-of-code summary, which lists languages rather than
     /// files.
     Code(code::Options),
@@ -74,7 +77,7 @@ impl Mode {
                 .details
                 .as_ref()
                 .is_some_and(|details| details.table.is_some()),
-            Self::Grid(_) | Self::Lines | Self::Code(_) | Self::Explain(_) => false,
+            Self::Grid(_) | Self::Lines | Self::Zero | Self::Code(_) | Self::Explain(_) => false,
         }
     }
 }

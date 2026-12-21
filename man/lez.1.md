@@ -130,6 +130,12 @@ Given with `--oneline`, the later of the two decides the view. With `--grid` it 
 `--follow-symlinks`
 : Drill down into symbolic links that point to directories.
 
+`--zero`
+: End each output entry with a NUL byte (`\0`) instead of a newline, emitting raw unquoted file names with no terminal colors (useful with `xargs -0`). In strict mode, combining `--zero` with another layout flag is an error.
+
+`--one-file-system`
+: Do not cross filesystem boundaries when recursing (`-R`, `-T`, `--json -R`) or computing recursive directory sizes (`--total-size`). Each directory argument passed on the command line anchors its own starting filesystem.
+
 `-X`, `--dereference`
 : Dereference symbolic links when displaying information and sorting (e.g. resolving target file size with `--sort=size`).
 
@@ -278,6 +284,9 @@ Sort fields starting with a capital letter will sort uppercase before lowercase:
 
 `--git-ignore` [if lez was built with git support]
 : Do not list files that are ignored by Git.
+
+`--no-git-ignore`
+: Do not ignore files mentioned in `.gitignore` (overrides `--git-ignore` and `[filter] git_ignore = true` in the config file while keeping `--git` status output).
 
 `--cachedir-ignore`
 : Do not list directories that contain a `CACHEDIR.TAG` file carrying the correct signature (see <https://bford.info/cachedir/>).

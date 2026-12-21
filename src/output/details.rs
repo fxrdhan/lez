@@ -167,6 +167,8 @@ pub struct Render<'a> {
 
     pub total_entries: bool,
 
+    pub one_file_system: bool,
+
     pub env: &'a Environment,
 }
 
@@ -258,9 +260,11 @@ impl<'a> Render<'a> {
                 rows.push(self.render_header(header));
             }
 
-            let mut ancestors = AncestorSet::new(self.opts.follow_links);
+            let mut ancestors =
+                AncestorSet::with_one_file_system(self.opts.follow_links, self.one_file_system);
             if let Some(dir) = self.dir {
                 ancestors.insert_dir(&dir.path);
+                ancestors.set_root_dev(&dir.path);
             }
             let mut table = Some(table);
             let mut walk = TreeWalk {
@@ -277,9 +281,11 @@ impl<'a> Render<'a> {
                 writeln!(w, "{}", row.strings())?;
             }
         } else {
-            let mut ancestors = AncestorSet::new(self.opts.follow_links);
+            let mut ancestors =
+                AncestorSet::with_one_file_system(self.opts.follow_links, self.one_file_system);
             if let Some(dir) = self.dir {
                 ancestors.insert_dir(&dir.path);
+                ancestors.set_root_dev(&dir.path);
             }
             let mut no_table = None;
             let mut walk = TreeWalk {
@@ -342,6 +348,7 @@ impl<'a> Render<'a> {
             git_ignoring: self.git_ignoring,
             deref_links,
             follow_links: self.opts.follow_links,
+            one_file_system: self.one_file_system,
             total_size,
             mime_read_contents,
             recursing: self.recurse.is_some(),
@@ -551,7 +558,10 @@ impl<'a> Render<'a> {
                         ));
                     }
 
-                    let next_ancestors = ancestors.with_dir(&egg.file.path);
+                    let mut next_ancestors = ancestors.with_dir(&egg.file.path);
+                    if depth.0 == 0 && self.dir.is_none() {
+                        next_ancestors.set_root_dev(&egg.file.path);
+                    }
                     self.add_files_to_table(walk, &files, depth.deeper(), &next_ancestors);
                     continue;
                 }
@@ -940,6 +950,7 @@ mod tests {
             git_repos: false,
             summary: true,
             total_entries: true,
+            one_file_system: false,
             env: &env,
         }
         .render(&mut stdout, &mut stderr)
@@ -1002,6 +1013,7 @@ mod tests {
             git_repos: false,
             summary: false,
             total_entries: false,
+            one_file_system: false,
             env: &env,
         }
         .render(&mut stdout, &mut stderr)
@@ -1062,6 +1074,7 @@ mod tests {
             git_repos: false,
             summary: false,
             total_entries: false,
+            one_file_system: false,
             env: &env,
         }
         .render(&mut stdout, &mut stderr)

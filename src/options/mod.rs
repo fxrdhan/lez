@@ -220,7 +220,10 @@ impl Options {
             }
             view.total_size = false;
         }
-        let theme = ThemeOptions::deduce(matches, vars, config)?;
+        let mut theme = ThemeOptions::deduce(matches, vars, config)?;
+        if matches!(view.mode, Mode::Zero) {
+            theme.use_colours = crate::theme::UseColours::Never;
+        }
         let stdin = FilesInput::deduce(matches, vars);
         let no_git = matches.get_flag("no-git")
             || vars

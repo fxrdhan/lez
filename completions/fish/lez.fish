@@ -83,6 +83,8 @@ complete -c lez -l hyperlink -d "When to display entries as hyperlinks" -x -n "_
   never\t'Never display entries as hyperlinks'
 "
 complete -c lez -l follow-symlinks -d "Drill down into symbolic links that point to directories"
+complete -c lez -l zero -d "End each output line with NUL, not newline (raw unquoted names)"
+complete -c lez -l one-file-system -d "Do not cross filesystem boundaries when recursing or computing total size"
 complete -c lez -l absolute -d "Display entries with their absolute path"
 complete -c lez -l absolute -d "Display entries with their absolute path" -x -n "__lez_value_follows_an_equals_sign" -a "
   on\t'Show absolute path for listed entries'
@@ -102,6 +104,7 @@ complete -c lez -l ignore-submodule-contents -d "Do not list contents of submodu
 complete -c lez -s W -l warn-hidden -d "Print a tally of hidden and ignored items; twice to always print"
 complete -c lez -l no-extended -d "Do not show a marker if a file's extended attributes exist"
 complete -c lez -l git-ignore -d "Ignore files mentioned in '.gitignore'"
+complete -c lez -l no-git-ignore -d "Do not ignore files mentioned in '.gitignore'"
 complete -c lez -l cachedir-ignore -d "Ignore directories with a 'CACHEDIR.TAG' file"
 complete -c lez -l since -d "Filter and display only files created or modified within duration window" -r
 complete -c lez -s a -l all -d "Show hidden and 'dot' files. Use this twice to also show the '.' and '..' directories"
