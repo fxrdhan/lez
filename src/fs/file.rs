@@ -1328,6 +1328,12 @@ impl<'dir> File<'dir> {
             return false;
         }
 
+        if super::mounts::is_on_remote_or_automount(self.fs_path()) {
+            self.is_empty_dir
+                .store(EMPTY_DIR_NO, atomic::Ordering::Release);
+            return false;
+        }
+
         #[cfg(unix)]
         let is_empty = if self.metadata().map_or(0, MetadataExt::nlink) > 2 {
             // Directories will have a link count of two if they do not have any subdirectories.

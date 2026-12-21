@@ -102,3 +102,122 @@ pub(super) fn all_mounts() -> &'static HashMap<PathBuf, MountedFs> {
         mount_map
     })
 }
+
+/// Whether a filesystem type represents an automount, network, or FUSE mount
+/// where probing directory emptiness (`stat` / `read_dir`) may wake automounts
+/// or stall on remote I/O.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[must_use]
+pub(crate) fn is_remote_or_automount_fstype(fstype: &str) -> bool {
+    let lower = fstype.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "autofs"
+            | "autofs4"
+            | "nfs"
+            | "nfs4"
+            | "cifs"
+            | "smb"
+            | "smbfs"
+            | "sshfs"
+            | "davfs"
+            | "webdav"
+            | "afpfs"
+            | "9p"
+            | "ceph"
+            | "glusterfs"
+            | "lustre"
+            | "gvfsd-fuse"
+            | "macfuse"
+            | "osxfuse"
+            | "fuseblk"
+            | "fuse"
+            | "lifs"
+    ) || lower.starts_with("fuse.")
+        || lower.starts_with("nfs")
+        || lower.contains("fuse")
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn normalize_lexical(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+
+    let base = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+
+    let mut out = PathBuf::new();
+    for comp in base.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Checks lexically (without calling `stat` or `canonicalize` on `path`)
+/// whether `path` resides on a remote, FUSE, or automount filesystem.
+#[must_use]
+pub(crate) fn is_on_remote_or_automount(path: &std::path::Path) -> bool {
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        false
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mounts = all_mounts();
+        if !mounts
+            .values()
+            .any(|m| is_remote_or_automount_fstype(&m.fstype))
+        {
+            return false;
+        }
+        let abs = normalize_lexical(path);
+        let best = mounts
+            .values()
+            .filter(|m| abs.starts_with(&m.dest))
+            .max_by_key(|m| m.dest.as_os_str().len());
+        best.is_some_and(|m| is_remote_or_automount_fstype(&m.fstype))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_and_automount_fstypes_are_detected() {
+        for fs in [
+            "autofs",
+            "autofs4",
+            "nfs",
+            "nfs4",
+            "cifs",
+            "smbfs",
+            "fuse.sshfs",
+            "fuse.s3fs",
+            "macfuse",
+            "osxfuse",
+            "9p",
+            "webdav",
+            "lifs",
+        ] {
+            assert!(
+                is_remote_or_automount_fstype(fs),
+                "expected remote/fuse: {fs}"
+            );
+        }
+        for fs in ["apfs", "ext4", "btrfs", "xfs", "tmpfs", "zfs", "hfs"] {
+            assert!(!is_remote_or_automount_fstype(fs), "expected local: {fs}");
+        }
+    }
+}
