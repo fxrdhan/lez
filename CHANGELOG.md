@@ -10,6 +10,43 @@ SPDX-License-Identifier: EUPL-1.2
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-22
+
+This release hardens local configuration and terminal output security, adds ACL detection and `LS_COLORS` security indicators, cuts large-directory listing latency and memory usage, and adds `--zero`, `--one-file-system`, and `--no-git-ignore`.
+
+### Breaking Changes
+
+- Disabled automatic loading of per-directory `.lez.toml`, `.lez.yaml`, `.lez.yml`, `.eza.toml`, and `.eza.yaml` files in the working directory by default so untrusted directories cannot silently hide entries via `ignore_globs`; opt in via `LEZ_ALLOW_LOCAL_CONFIG=1` or `[config]` (`allow_local = true` / `trusted_dirs = [...]`) in your global config, enforced with `O_NOFOLLOW`, owner, mode, parent-directory sticky-bit, and 1 MiB size checks ([#235](https://github.com/fxrdhan/lez/pull/235)).
+
+### Behaviour Changes
+
+- Escaped Unicode bidirectional (BiDi) control characters (`U+061C`, `U+200E`, `U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`) as ANSI-C octal escapes (`$'...'`) in `auto`/`always` quoting and `\u{...}` under `--quotes=never` and Windows to prevent filename spoofing, while preserving RTL letters, combining marks, and ZWJ/ZWNJ ([#235](https://github.com/fxrdhan/lez/pull/235)).
+
+### New Features
+
+- Added Access Control List (ACL) indicator (`+`, or `@+` alongside extended attributes) to long and JSON permissions, with macOS `libSystem` ACL entries and Linux POSIX ACL v2 binary decoding under `-l@` ([#235](https://github.com/fxrdhan/lez/pull/235)).
+- Added `LS_COLORS` security indicator support (`su`, `sg`, `tw`, `ow`, `st`) with `--explain` attribution while keeping `LEZ_COLORS` `su` and `tw` scoped to the permissions column ([#235](https://github.com/fxrdhan/lez/pull/235)).
+- Added `--zero` for raw, unquoted, NUL-delimited output with terminal colors disabled, compatible with `xargs -0` and backed by the `O(1)` streaming fast path ([#235](https://github.com/fxrdhan/lez/pull/235)).
+- Added `--one-file-system` to prevent crossing filesystem boundaries in `-R`, `-T`, `--json -R`, and `--total-size` ([#235](https://github.com/fxrdhan/lez/pull/235)).
+- Added `--no-git-ignore` to override `--git-ignore` and `[filter] git_ignore = true` without disabling `--git` status columns ([#235](https://github.com/fxrdhan/lez/pull/235)).
+
+### Performance
+
+- Replaced `Mutex<UsersCache>` with a concurrent `RwLock`/`OnceLock` cache, coalesced Unix permission rendering on the stack, boxed cold `File` caches, and added an `O(1)` streaming fast path for unsorted plain `-1` and `--zero` listings—speeding up 50,000-file macOS `-l --no-extended` listings by 2.4x (`401.6 ms` to `166.7 ms`), cutting `-l` peak RSS by 22.6% (`191.42 MiB` to `148.12 MiB`), and dropping `-1 -s none` peak RSS by 81.4% (`34.45 MiB` to `6.41 MiB`) ([#235](https://github.com/fxrdhan/lez/pull/235)).
+- Skipped empty-directory probing on remote, FUSE, and automount filesystems to avoid waking automounts or stalling on network I/O ([#235](https://github.com/fxrdhan/lez/pull/235)).
+
+### Bug Fixes
+
+- Disambiguated `-t <name>` when an existing file or directory matches a canonical time field name (such as `modified`) and no following path argument is given, listing the path sorted newest-first instead of failing ([#235](https://github.com/fxrdhan/lez/pull/235)).
+
+### Documentation
+
+- Rewrote `README.md` with verified feature comparisons and benchmarks, and split CLI options, configuration, and benchmark references into `docs/OPTIONS.md`, `docs/CONFIGURATION.md`, and `docs/BENCHMARKS.md` ([#232](https://github.com/fxrdhan/lez/pull/232)).
+
+### Maintenance
+
+- Bound epoch age dynamically in the relative-time Nix snapshot test, skipped Cachix pushes on pull requests, and updated `Cargo.lock` and `flake.lock` dependencies ([#232](https://github.com/fxrdhan/lez/pull/232), [#233](https://github.com/fxrdhan/lez/pull/233), [#234](https://github.com/fxrdhan/lez/pull/234)).
+
 ## [0.31.0] - 2026-12-16
 
 This release adds glob-based file inclusion, built-in shell completion output, lazy timezone loading, and prebuilt binaries for FreeBSD and iOS.
