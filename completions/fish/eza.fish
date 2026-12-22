@@ -63,6 +63,13 @@ complete -c eza -l icons -d "When to display icons" -x -n "__eza_value_follows_a
   automatic\t'Display icons if standard output is a terminal'
   never\t'Never display icons'
 "
+complete -c eza -l probe-empty-dirs -d "When to probe directories for emptiness"
+complete -c eza -l probe-empty-dirs -d "When to probe directories for emptiness" -x -n "__eza_value_follows_an_equals_sign" -a "
+  always\t'Always probe directories, including remote/FUSE/automount'
+  auto\t'Probe local directories; skip remote/FUSE/automount unless allowed'
+  automatic\t'Probe local directories; skip remote/FUSE/automount unless allowed'
+  never\t'Never probe directories for emptiness'
+"
 complete -c eza -l quotes -d "When to quote filenames"
 complete -c eza -l quotes -d "When to quote filenames" -x -n "__eza_value_follows_an_equals_sign" -a "
   always\t'Quote every filename'

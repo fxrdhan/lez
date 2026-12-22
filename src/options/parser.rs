@@ -167,6 +167,11 @@ fn display_options(command: clap::Command) -> clap::Command {
             .require_equals(true)
             .value_parser(value_parser!(ShowWhen))
             .default_missing_value("auto"))
+        .arg(arg!(--"probe-empty-dirs" <WHEN> "when to probe directories for emptiness")
+            .num_args(0..=1)
+            .require_equals(true)
+            .value_parser(value_parser!(ShowWhen))
+            .default_missing_value("always"))
         .arg(arg!(--hyperlink <WHEN> "when to display entries as hyperlinks")
             .num_args(0..=1)
             .require_equals(true)
@@ -1512,5 +1517,46 @@ pub mod test {
         let cli16 = mock_cli(vec!["--no-git", "--git-ignore"]);
         assert!(cli16.get_flag("git-ignore"));
         assert!(!cli16.get_flag("no-git"));
+    }
+
+    #[test]
+    fn probe_empty_dirs_flag_requires_equals_and_defaults_to_always() {
+        let bare = mock_cli(vec!["--probe-empty-dirs", "auto"]);
+        assert_eq!(
+            bare.get_one::<ShowWhen>("probe-empty-dirs"),
+            Some(&ShowWhen::Always)
+        );
+        assert_eq!(
+            bare.get_many("FILE")
+                .unwrap()
+                .map(OsString::as_os_str)
+                .collect::<Vec<_>>(),
+            ["auto"]
+        );
+
+        assert_eq!(
+            mock_cli(vec!["--probe-empty-dirs=always"]).get_one::<ShowWhen>("probe-empty-dirs"),
+            Some(&ShowWhen::Always)
+        );
+        assert_eq!(
+            mock_cli(vec!["--probe-empty-dirs=auto"]).get_one::<ShowWhen>("probe-empty-dirs"),
+            Some(&ShowWhen::Auto)
+        );
+        assert_eq!(
+            mock_cli(vec!["--probe-empty-dirs=automatic"]).get_one::<ShowWhen>("probe-empty-dirs"),
+            Some(&ShowWhen::Auto)
+        );
+        assert_eq!(
+            mock_cli(vec!["--probe-empty-dirs=never"]).get_one::<ShowWhen>("probe-empty-dirs"),
+            Some(&ShowWhen::Never)
+        );
+        assert_eq!(
+            mock_cli(vec![
+                "--probe-empty-dirs=always",
+                "--probe-empty-dirs=never"
+            ])
+            .get_one::<ShowWhen>("probe-empty-dirs"),
+            Some(&ShowWhen::Never)
+        );
     }
 }

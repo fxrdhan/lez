@@ -15,7 +15,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::fs::feature::xattr::display_tags;
 use crate::fs::fields::TagColor;
-use crate::fs::{File, FileTarget};
+use crate::fs::{EmptyDirProbe, File, FileTarget};
 use crate::output::cell::TextCellContents;
 use crate::output::escape;
 use crate::output::icons::{icon_for_file, iconify_style};
@@ -49,12 +49,14 @@ pub struct Options {
     /// Whether we are in a console or redirecting the output
     pub is_a_tty: bool,
 
-    /// Whether an empty directory gets a different glyph from a full one.
+    /// Policy controlling whether an empty directory is probed so it can get a
+    /// different glyph or theme override from a populated one.
     ///
-    /// Answering that question costs a `stat` for every directory listed,
-    /// and a read of its contents when the link count does not settle it.
-    /// See `vars::LEZ_NO_EMPTY_DIR_ICON` for why anyone would turn it off.
-    pub empty_dir_icon: bool,
+    /// Answering that question costs a `stat` for every directory listed, and
+    /// a read of its contents when the link count does not settle it. Controlled
+    /// via `--probe-empty-dirs`, `LEZ_PROBE_EMPTY_DIRS`, `[icons]` config keys,
+    /// and legacy `LEZ_NO_EMPTY_DIR_ICON`.
+    pub empty_dir_probe: EmptyDirProbe,
 
     /// Active WSL distribution name from `WSL_DISTRO_NAME`, if any, used for
     /// formatting clickable OSC 8 hyperlinks under WSL.
@@ -76,7 +78,7 @@ impl Default for Options {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: false,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         }
@@ -470,12 +472,12 @@ impl<C: Colours> FileName<'_, '_, C> {
                         iconify_style(file_style)
                     },
                     icon_override.glyph.unwrap_or_else(|| {
-                        icon_for_file(self.file, self.options.empty_dir_icon).to_string()
+                        icon_for_file(self.file, &self.options.empty_dir_probe).to_string()
                     }),
                 ),
                 None => (
                     iconify_style(file_style),
-                    icon_for_file(self.file, self.options.empty_dir_icon).to_string(),
+                    icon_for_file(self.file, &self.options.empty_dir_probe).to_string(),
                 ),
             };
 
@@ -1303,7 +1305,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1349,7 +1351,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1386,7 +1388,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1424,7 +1426,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1461,7 +1463,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1498,7 +1500,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1534,7 +1536,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1573,7 +1575,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::NoSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1616,7 +1618,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::NoSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1840,7 +1842,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1885,7 +1887,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1937,7 +1939,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };
@@ -1985,7 +1987,7 @@ mod test {
             short_nix: false,
             show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
             is_a_tty: true,
-            empty_dir_icon: true,
+            empty_dir_probe: EmptyDirProbe::Auto,
             wsl_distro: None,
             pathext: None,
         };

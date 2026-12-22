@@ -175,6 +175,13 @@ The icons are Nerd Font glyphs, so the terminal has to use a Nerd Font (`https:/
 
 `automatic` or `auto` will display icons only when the standard output is connected to a real terminal; when it is redirected to a file or piped into another program, they are not used. Setting this option to ‘`always`’ causes `lez` to always display icons, while ‘`never`’ disables the use of icons.
 
+`--probe-empty-dirs[=WHEN]`
+: Control when `lez` probes directories (`stat` and, when link count does not settle it, a one-entry `read_dir`) to distinguish empty directories from populated ones for icons and theme `.default_directory_empty` overrides.
+
+Valid settings are ‘`always`’, ‘`automatic`’ (‘`auto`’ for short, the default), and ‘`never`’. When given without a value, defaults to ‘`always`’. Note: when providing an explicit value, an equals sign is required (`--probe-empty-dirs=WHEN`).
+
+In ‘`auto`’ mode, local filesystems are probed while remote, FUSE (such as Unraid `shfs`, `sshfs`, `s3fs`, and `bindfs`), and automount filesystems are skipped unless listed under `[icons] probe_empty_dirs_paths` in your configuration file. ‘`always`’ probes even on remote, FUSE, and automount filesystems, and ‘`never`’ skips probing everywhere. Overrides `LEZ_PROBE_EMPTY_DIRS`, `LEZ_NO_EMPTY_DIR_ICON`, and `[icons] probe_empty_dirs`.
+
 `--quotes=WHEN`
 : When to quote file names. The default, `auto`, quotes names holding anything a shell gives a meaning to, the same characters `ls` quotes for: a space, `` ! " $ & ' ( ) * ; < = > ? [ \ ^ ` | ``, a control character, a byte that is not UTF-8, or a leading `#` or `~` (on Windows, where `\` separates paths, `\` and `[` are left bare, as are `?` and `*`, which a name there cannot hold and which appear only in a `\\?\` path prefix); `always` quotes every name; `never` quotes nothing (like `ls -N`).
 
@@ -521,6 +528,10 @@ By specifying a minimum number of rows, you can only use the view if it’s goin
 Specifies the number of spaces to print between an icon (see the ‘`--icons`’ option) and its file name.
 
 Different terminals display icons differently, as they usually take up more than one character width on screen, so there’s no “standard” number of spaces that lez can use to separate an icon from text. One space may place the icon too close to the text, and two spaces may place it too far away. So the choice is left up to the user to configure depending on their terminal emulator.
+
+## `LEZ_PROBE_EMPTY_DIRS`
+
+Set to `always`, `auto` (`automatic`), or `never` to control when `lez` probes directories for emptiness (for empty-directory icons and theme `.default_directory_empty` overrides). Overrides `LEZ_NO_EMPTY_DIR_ICON` when set to a recognized value, and is overridden by `--probe-empty-dirs`.
 
 ## `LEZ_NO_EMPTY_DIR_ICON`, `EZA_NO_EMPTY_DIR_ICON`
 

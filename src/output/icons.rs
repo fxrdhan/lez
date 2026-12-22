@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use nu_ansi_term::Style;
 use phf::{Map, phf_map};
 
-use crate::fs::File;
+use crate::fs::{EmptyDirProbe, EmptyDirStatus, File};
 
 #[non_exhaustive]
 struct Icons;
@@ -1343,8 +1343,8 @@ const MIME_WILDCARD_ICONS: Map<&'static str, char> = phf_map! {
 
 /// Lookup the icon for a file based on the file's name, if the entry is a
 /// directory, or by the lowercase file extension.
-pub fn icon_for_file(file: &File<'_>, empty_dir_icon: bool) -> char {
-    icon_with_source(file, empty_dir_icon).0
+pub fn icon_for_file(file: &File<'_>, empty_dir_probe: &EmptyDirProbe) -> char {
+    icon_with_source(file, empty_dir_probe).0
 }
 
 /// Which of the built-in tables gave a file its icon, for `--explain`.
@@ -1356,6 +1356,13 @@ pub enum IconSource {
     DirectoryName,
     EmptyDirectory,
     Directory,
+    /// A directory rendered with the regular folder icon because probing was
+    /// disabled (`--probe-empty-dirs=never`, `LEZ_PROBE_EMPTY_DIRS=never`, or
+    /// `LEZ_NO_EMPTY_DIR_ICON`).
+    DirectoryNotProbed,
+    /// A directory rendered with the regular folder icon because it lies on a
+    /// remote, FUSE, or automount filesystem in `auto` mode.
+    DirectoryRemoteSkipped,
     /// A file known by its whole name, such as `Makefile`.
     FileName,
     Extension,
@@ -1369,16 +1376,23 @@ pub enum IconSource {
 }
 
 /// The icon for a file, and which table it came from.
-pub fn icon_with_source(file: &File<'_>, empty_dir_icon: bool) -> (char, IconSource) {
+pub fn icon_with_source(file: &File<'_>, empty_dir_probe: &EmptyDirProbe) -> (char, IconSource) {
     if file.points_to_directory() {
         if let Some(icon) = special_dir_icon(file) {
             (icon, IconSource::SpecialDirectory)
         } else if let Some(icon) = DIRECTORY_ICONS.get(file.name.as_str()) {
             (*icon, IconSource::DirectoryName)
-        // `is_empty_dir` is the expensive part of drawing a listing with
+        // `empty_dir_status` is the expensive part of drawing a listing with
         // icons, so it is asked only when its answer can change the glyph.
-        } else if empty_dir_icon && file.is_empty_dir() {
-            (Icons::FOLDER_OPEN, IconSource::EmptyDirectory)
+        } else if file.is_directory() {
+            match file.empty_dir_status(empty_dir_probe) {
+                EmptyDirStatus::Empty => (Icons::FOLDER_OPEN, IconSource::EmptyDirectory),
+                EmptyDirStatus::NotEmpty => (Icons::FOLDER, IconSource::Directory),
+                EmptyDirStatus::Disabled => (Icons::FOLDER, IconSource::DirectoryNotProbed),
+                EmptyDirStatus::SkippedRemoteOrAutomount => {
+                    (Icons::FOLDER, IconSource::DirectoryRemoteSkipped)
+                }
+            }
         } else {
             (Icons::FOLDER, IconSource::Directory)
         }
@@ -1415,7 +1429,7 @@ pub fn icon_with_source(file: &File<'_>, empty_dir_icon: bool) -> (char, IconSou
 /// `.default_directory_empty` entries replace.
 pub fn has_specific_icon(file: &File<'_>) -> bool {
     !matches!(
-        icon_for_file(file, false),
+        icon_for_file(file, &EmptyDirProbe::Never),
         Icons::FILE | Icons::FILE_UNKNOW | Icons::FOLDER | Icons::FOLDER_OPEN
     )
 }

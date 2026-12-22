@@ -30,6 +30,7 @@ __lez() {
         \*--colo{,u}r-scale="[highlight levels of 'field' distinctly]:(fields):(all age size)" \
         \*--colo{,u}r-scale-mode"[Use gradient or fixed colors in --color-scale]:(mode):(fixed gradient)" \
         \*--icons="[When to display icons]:(when):(always auto automatic never)" \
+        \*--probe-empty-dirs="[When to probe directories for emptiness]:(when):(always auto automatic never)" \
         \*--spacing="[Number of spaces between columns in grid views]:(spaces):" \
         \*--quotes="[When to quote filenames]:when:(always auto automatic never)" \
         \*--no-quotes"[Don't quote filenames with spaces]" \

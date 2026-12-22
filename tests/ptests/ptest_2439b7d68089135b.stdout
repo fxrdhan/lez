@@ -44,6 +44,8 @@ DISPLAY OPTIONS:
                                    --colour-scale-mode] [possible values: fixed, gradient]
       --theme <NAME>               use themes/NAME.yml from the configuration directory
       --icons[=<WHEN>]             when to display icons [possible values: always, auto, never]
+      --probe-empty-dirs[=<WHEN>]  when to probe directories for emptiness [possible values: always,
+                                   auto, never]
       --hyperlink[=<WHEN>]         when to display entries as hyperlinks [possible values: always,
                                    auto, never]
       --quotes[=<WHEN>]            when to quote file names (always, auto, never) [possible values:

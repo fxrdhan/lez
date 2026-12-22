@@ -159,6 +159,15 @@
 # Number of spaces between icons and file names (1, 2, or 3)
 # spacing = 1
 
+# When to probe directories to distinguish empty directories from populated ones:
+# "auto" (default: probe local filesystems; skip remote, FUSE, and automount mounts),
+# "always" (probe everywhere, including FUSE/remote/automount), or "never" (never probe)
+# probe_empty_dirs = "auto"
+
+# Directory prefixes to probe even on remote, FUSE, or automount filesystems
+# when probe_empty_dirs is "auto" (`~/` and `$HOME/` are expanded)
+# probe_empty_dirs_paths = ["/mnt/user/projects", "~/mnt/work"]
+
 [theme]
 # Terminal colour usage: "never", "auto", or "always"
 # color = "auto"
