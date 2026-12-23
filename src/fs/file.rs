@@ -34,7 +34,7 @@ use crate::fs::fields as f;
 use crate::fs::fields::SecurityContextType;
 use crate::fs::recursive_size::RecursiveSize;
 
-use super::mounts::MountedFs;
+use super::mounts::{EmptyDirProbe, EmptyDirProbeDecision, MountedFs};
 use super::mounts::{all_mounts, mount_point_names};
 
 /// Default Windows `PATHEXT` extensions used when the environment variable is
@@ -257,6 +257,15 @@ fn follow_instead_of_stating_the_link(path: &std::path::Path) -> bool {
         path.components().next_back(),
         Some(std::path::Component::CurDir | std::path::Component::ParentDir)
     )
+}
+
+/// Result of checking whether a directory is empty under an [`EmptyDirProbe`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyDirStatus {
+    Empty,
+    NotEmpty,
+    Disabled,
+    SkippedRemoteOrAutomount,
 }
 
 /// Construction options for [`File::with_options`].
@@ -1356,22 +1365,48 @@ impl<'dir> File<'dir> {
     /// redundant `read_dir` syscalls when icons, details, or themes query
     /// directory emptiness.
     pub fn is_empty_dir(&self) -> bool {
+        self.is_empty_dir_with(&EmptyDirProbe::Auto)
+    }
+
+    /// Checks whether this directory is empty under the given [`EmptyDirProbe`] policy.
+    #[must_use]
+    pub fn is_empty_dir_with(&self, probe: &EmptyDirProbe) -> bool {
+        matches!(self.empty_dir_status(probe), EmptyDirStatus::Empty)
+    }
+
+    /// Returns the detailed [`EmptyDirStatus`] under the given [`EmptyDirProbe`] policy.
+    #[must_use]
+    pub fn empty_dir_status(&self, probe: &EmptyDirProbe) -> EmptyDirStatus {
+        self.empty_dir_status_with(probe, super::mounts::is_on_remote_or_automount)
+    }
+
+    pub(crate) fn empty_dir_status_with(
+        &self,
+        probe: &EmptyDirProbe,
+        is_remote: impl FnOnce(&std::path::Path) -> bool,
+    ) -> EmptyDirStatus {
+        if matches!(probe, EmptyDirProbe::Never) {
+            return EmptyDirStatus::Disabled;
+        }
+
         match self.is_empty_dir.load(atomic::Ordering::Acquire) {
-            EMPTY_DIR_NO => return false,
-            EMPTY_DIR_YES => return true,
+            EMPTY_DIR_NO => return EmptyDirStatus::NotEmpty,
+            EMPTY_DIR_YES => return EmptyDirStatus::Empty,
             _ => {}
         }
 
         if !self.is_directory() {
             self.is_empty_dir
                 .store(EMPTY_DIR_NO, atomic::Ordering::Release);
-            return false;
+            return EmptyDirStatus::NotEmpty;
         }
 
-        if super::mounts::is_on_remote_or_automount(self.fs_path()) {
-            self.is_empty_dir
-                .store(EMPTY_DIR_NO, atomic::Ordering::Release);
-            return false;
+        match probe.decide_with(self.fs_path(), is_remote) {
+            EmptyDirProbeDecision::Disabled => return EmptyDirStatus::Disabled,
+            EmptyDirProbeDecision::SkippedRemoteOrAutomount => {
+                return EmptyDirStatus::SkippedRemoteOrAutomount;
+            }
+            EmptyDirProbeDecision::Probe => {}
         }
 
         #[cfg(unix)]
@@ -1395,7 +1430,11 @@ impl<'dir> File<'dir> {
             EMPTY_DIR_NO
         };
         self.is_empty_dir.store(state, atomic::Ordering::Release);
-        is_empty
+        if is_empty {
+            EmptyDirStatus::Empty
+        } else {
+            EmptyDirStatus::NotEmpty
+        }
     }
 
     /// Checks the contents of the directory to determine if it's empty.
@@ -2455,6 +2494,62 @@ mod is_empty_dir_test {
         );
         // Second call must return cached false
         assert!(!file_non_empty.is_empty_dir());
+    }
+
+    #[test]
+    fn empty_dir_status_respects_probe_policy_on_remote_mounts() {
+        use super::{EMPTY_DIR_UNKNOWN, EMPTY_DIR_YES, EmptyDirStatus};
+        use crate::fs::mounts::{EmptyDirProbe, normalize_lexical};
+        use std::sync::atomic::Ordering;
+
+        let empty_dir = TempDir::new("probe_policy_empty");
+        let file = File::from_args(
+            empty_dir.path.clone(),
+            None,
+            None,
+            false,
+            false,
+            false,
+            None,
+        );
+
+        assert_eq!(
+            file.empty_dir_status_with(&EmptyDirProbe::Never, |_| true),
+            EmptyDirStatus::Disabled
+        );
+        assert_eq!(file.is_empty_dir.load(Ordering::Acquire), EMPTY_DIR_UNKNOWN);
+
+        assert_eq!(
+            file.empty_dir_status_with(&EmptyDirProbe::Auto, |_| true),
+            EmptyDirStatus::SkippedRemoteOrAutomount
+        );
+        assert_eq!(file.is_empty_dir.load(Ordering::Acquire), EMPTY_DIR_UNKNOWN);
+
+        let allowed = EmptyDirProbe::AutoWithPaths(vec![normalize_lexical(&empty_dir.path)]);
+        assert_eq!(
+            file.empty_dir_status_with(&allowed, |_| true),
+            EmptyDirStatus::Empty
+        );
+        assert_eq!(file.is_empty_dir.load(Ordering::Acquire), EMPTY_DIR_YES);
+
+        let fresh = File::from_args(
+            empty_dir.path.clone(),
+            None,
+            None,
+            false,
+            false,
+            false,
+            None,
+        );
+        assert_eq!(
+            fresh.empty_dir_status_with(&EmptyDirProbe::Always, |_| true),
+            EmptyDirStatus::Empty
+        );
+        assert_eq!(fresh.is_empty_dir.load(Ordering::Acquire), EMPTY_DIR_YES);
+        assert_eq!(
+            fresh.empty_dir_status_with(&EmptyDirProbe::Never, |_| true),
+            EmptyDirStatus::Disabled
+        );
     }
 
     #[test]

@@ -103,6 +103,8 @@ pub struct GitConfig {
 pub struct IconsConfig {
     pub icons: Option<String>,
     pub spacing: Option<usize>,
+    pub probe_empty_dirs: Option<String>,
+    pub probe_empty_dirs_paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -191,7 +193,14 @@ impl FileConfig {
             git_repos_no_status,
         );
 
-        merge_field!(self.icons, other.icons, icons, spacing,);
+        merge_field!(
+            self.icons,
+            other.icons,
+            icons,
+            spacing,
+            probe_empty_dirs,
+            probe_empty_dirs_paths,
+        );
 
         merge_field!(
             self.theme,
@@ -591,5 +600,41 @@ git = false
         assert_eq!(global.display.header, Some(true)); // inherited from global
         assert_eq!(global.display.size_digits, Some(5)); // overridden by local
         assert_eq!(global.git.git, Some(false)); // overridden by local
+    }
+
+    #[test]
+    fn parse_and_merge_probe_empty_dirs_config() {
+        let global_str = r#"
+[icons]
+probe_empty_dirs = "auto"
+probe_empty_dirs_paths = ["/mnt/user/projects"]
+"#;
+        let local_str = r#"
+[icons]
+probe_empty_dirs = "always"
+"#;
+        let mut global = FileConfig::from_str(global_str).unwrap();
+        assert_eq!(global.icons.probe_empty_dirs.as_deref(), Some("auto"));
+        assert_eq!(
+            global.icons.probe_empty_dirs_paths,
+            Some(vec!["/mnt/user/projects".to_string()])
+        );
+
+        let yaml_str =
+            "icons:\n  probe_empty_dirs: never\n  probe_empty_dirs_paths:\n    - ~/work\n";
+        let yaml_cfg = FileConfig::from_str(yaml_str).unwrap();
+        assert_eq!(yaml_cfg.icons.probe_empty_dirs.as_deref(), Some("never"));
+        assert_eq!(
+            yaml_cfg.icons.probe_empty_dirs_paths,
+            Some(vec!["~/work".to_string()])
+        );
+
+        let local = FileConfig::from_str(local_str).unwrap();
+        global.merge_with(local);
+        assert_eq!(global.icons.probe_empty_dirs.as_deref(), Some("always"));
+        assert_eq!(
+            global.icons.probe_empty_dirs_paths,
+            Some(vec!["/mnt/user/projects".to_string()])
+        );
     }
 }

@@ -32,6 +32,8 @@ time_style = "relative-recent"
 [icons]
 icons = "auto"
 spacing = 1
+probe_empty_dirs = "auto"
+probe_empty_dirs_paths = ["/mnt/user/projects"]
 
 [filter]
 git_ignore = true
@@ -58,7 +60,8 @@ Most `lez`-specific variables follow the lookup order `LEZ_*`, then `EZA_*`, the
 | `NO_COLOR` | Disables colours when set to any non-empty string; `--color=always` overrides it. |
 | `LEZ_ICONS_AUTO` / `EZA_ICONS_AUTO` / `EXA_ICONS_AUTO` | Enables `--icons=auto` when set (overridden by an explicit `--icons=WHEN`). |
 | `LEZ_ICON_SPACING` / `EZA_ICON_SPACING` / `EXA_ICON_SPACING` | Spaces inserted after Nerd Font icons (default: `1`). |
-| `LEZ_NO_EMPTY_DIR_ICON` / `EZA_NO_EMPTY_DIR_ICON` / `EXA_NO_EMPTY_DIR_ICON` | Gives every directory the same icon when set, avoiding per-directory `stat`/read round trips on FUSE or network mounts. |
+| `LEZ_PROBE_EMPTY_DIRS` | Controls when directories are probed for emptiness (`always`, `auto`/`automatic`, or `never`). Overrides `LEZ_NO_EMPTY_DIR_ICON` when set to a recognized value. |
+| `LEZ_NO_EMPTY_DIR_ICON` / `EZA_NO_EMPTY_DIR_ICON` / `EXA_NO_EMPTY_DIR_ICON` | Gives every directory the same icon when set, avoiding per-directory `stat`/read round trips on FUSE or network mounts (legacy alias for `LEZ_PROBE_EMPTY_DIRS=never`). |
 | `LEZ_QUOTING_STYLE` / `EZA_QUOTING_STYLE` | Default quoting style for names with spaces or special characters (`always`, `auto`, `never`). |
 | `QUOTING_STYLE` | GNU `ls` quoting style, consulted when `LEZ_QUOTING_STYLE` and `EZA_QUOTING_STYLE` are unset (`literal` -> `never`, `shell`/`shell-escape` -> `auto`, `shell-always`/`shell-escape-always` -> `always`). |
 | `LEZ_STDIN_SEPARATOR` / `EZA_STDIN_SEPARATOR` | Delimiter for paths read with `--stdin` (ignored by `--stdin0`; default: `\n`). Supports escapes (`\0`, `\n`, `\t`, `\x00`) and `null`/`nul`. |

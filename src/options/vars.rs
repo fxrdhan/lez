@@ -105,6 +105,11 @@ pub static EZA_ICON_SPACING: &str = "EZA_ICON_SPACING";
 /// or a network share each of those is a round trip, and listing a few
 /// thousand directories stops being usable at all. Set this to anything to
 /// give every directory the same glyph and pay for none of it.
+/// Environment variable controlling when `lez` probes directories to
+/// distinguish empty directories from populated ones (`always`, `auto`, or
+/// `never`). Overrides `LEZ_NO_EMPTY_DIR_ICON` when set to a recognized value.
+pub static LEZ_PROBE_EMPTY_DIRS: &str = "LEZ_PROBE_EMPTY_DIRS";
+
 pub static LEZ_NO_EMPTY_DIR_ICON: &str = "LEZ_NO_EMPTY_DIR_ICON";
 pub static EXA_NO_EMPTY_DIR_ICON: &str = "EXA_NO_EMPTY_DIR_ICON";
 pub static EZA_NO_EMPTY_DIR_ICON: &str = "EZA_NO_EMPTY_DIR_ICON";
@@ -280,6 +285,7 @@ pub mod test {
         pub min_luminance: OsString,
         pub max_luminance: OsString,
         pub icons: OsString,
+        pub probe_empty_dirs: OsString,
         pub no_empty_dir_icon: OsString,
         pub time: OsString,
         pub lez_config_dir: OsString,
@@ -358,6 +364,9 @@ pub mod test {
                     if !self.grid_rows.is_empty() =>
                 {
                     Some(self.grid_rows.clone())
+                }
+                "LEZ_PROBE_EMPTY_DIRS" if !self.probe_empty_dirs.is_empty() => {
+                    Some(self.probe_empty_dirs.clone())
                 }
                 "LEZ_NO_EMPTY_DIR_ICON" | "EXA_NO_EMPTY_DIR_ICON" | "EZA_NO_EMPTY_DIR_ICON"
                     if !self.no_empty_dir_icon.is_empty() =>
@@ -572,6 +581,7 @@ pub mod test {
                 "GIT_DIR" => self.git_dir = value.clone(),
                 "GIT_WORK_TREE" => self.git_work_tree = value.clone(),
                 "PATHEXT" => self.pathext = value.clone(),
+                "LEZ_PROBE_EMPTY_DIRS" => self.probe_empty_dirs = value.clone(),
                 "LEZ_NO_EMPTY_DIR_ICON" | "EXA_NO_EMPTY_DIR_ICON" | "EZA_NO_EMPTY_DIR_ICON" => {
                     self.no_empty_dir_icon = value.clone();
                 }
@@ -658,6 +668,12 @@ pub mod test {
 
         vars.set(LEZ_STDIN_SEPARATOR, &OsString::from(","));
         assert_eq!(vars.get(LEZ_STDIN_SEPARATOR), Some(OsString::from(",")));
+
+        vars.set(LEZ_PROBE_EMPTY_DIRS, &OsString::from("always"));
+        assert_eq!(
+            vars.get(LEZ_PROBE_EMPTY_DIRS),
+            Some(OsString::from("always"))
+        );
 
         vars.set(EZA_STDIN_SEPARATOR, &OsString::from(";"));
         assert_eq!(vars.get(EZA_STDIN_SEPARATOR), Some(OsString::from(";")));

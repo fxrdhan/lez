@@ -13,7 +13,9 @@ pub mod accounts;
 #[cfg(feature = "inspect-archives")]
 pub mod archives;
 mod file;
-pub use self::file::{DEFAULT_WINDOWS_PATHEXT, File, FileOptions, FileTarget, parse_pathext};
+pub use self::file::{
+    DEFAULT_WINDOWS_PATHEXT, EmptyDirStatus, File, FileOptions, FileTarget, parse_pathext,
+};
 
 pub mod dir_action;
 pub mod feature;
@@ -21,6 +23,7 @@ pub mod fields;
 pub mod filter;
 pub mod hidden_count;
 pub mod mounts;
+pub use self::mounts::{EmptyDirProbe, EmptyDirProbeDecision};
 pub mod recursive_size;
 pub mod shell_globs;
 pub mod traversal;

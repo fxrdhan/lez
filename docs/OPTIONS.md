@@ -32,6 +32,7 @@ Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) foll
 - **--color-scale-mode=(mode)**, **--colour-scale-mode=(mode)**: use gradient or fixed colours in `--color-scale` (`fixed` or `gradient`)
 - **--theme=(name)**: use the theme `name` from the `themes` folder of the configuration directory instead of `theme.yml` (also `LEZ_THEME`, or `name` under `[theme]` in the configuration file)
 - **--icons[=(when)]**: when to display icons (`always`, `auto`, `never`). Icons are [Nerd Font](https://www.nerdfonts.com/) glyphs; without a Nerd Font they render as boxes or question marks
+- **--probe-empty-dirs[=(when)]**: when to probe directories to distinguish empty directories from populated ones (`always`, `auto`, `never`; bare flag defaults to `always`). Default `auto` probes local filesystems and skips remote, FUSE, and automount mounts unless listed under `[icons] probe_empty_dirs_paths` in your config file; overrides `LEZ_PROBE_EMPTY_DIRS`, `LEZ_NO_EMPTY_DIR_ICON`, and `[icons] probe_empty_dirs`
 - **--spacing=(spaces)**: number of spaces between columns (default: `2` in grid views, `1` in long view; at most `1000`)
 - **--no-symlink-targets**: do not show symlink targets (the `-> ...`)
 - **--quotes=(when)**: when to quote file names (`always`, `auto`, `never`)

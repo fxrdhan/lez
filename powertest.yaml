@@ -61,6 +61,15 @@ commands:
     - --icons=never
   :
   ? - null
+    - --probe-empty-dirs=auto
+  :
+  ? - null
+    - --probe-empty-dirs=always
+  :
+  ? - null
+    - --probe-empty-dirs=never
+  :
+  ? - null
     - --no-quotes
   :
   ? - null

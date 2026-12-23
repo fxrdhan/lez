@@ -4,6 +4,9 @@
 // SPDX-FileCopyrightText: 2023-2024 Christina Sørensen, eza contributors
 // SPDX-FileCopyrightText: 2014 Benjamin Sago
 // SPDX-License-Identifier: MIT
+use crate::fs::EmptyDirProbe;
+use crate::fs::mounts::normalize_lexical;
+use crate::options::config::expand_home_path;
 use crate::options::parser::ShowWhen;
 use crate::options::vars::{self, Vars};
 use crate::options::{NumberSource, OptionsError};
@@ -13,6 +16,8 @@ use crate::output::file_name::{
 };
 
 use clap::ArgMatches;
+use std::ffi::OsStr;
+use std::path::PathBuf;
 
 use crate::options::file_config::FileConfig;
 
@@ -49,12 +54,7 @@ impl Options {
         let short_nix = matches.get_flag("short-nix");
         let show_symlink_targets = ShowSymlinkTargets::deduce(matches);
 
-        // Presence is the switch, as with the other icon variables.
-        let empty_dir_icon = vars
-            .get(vars::LEZ_NO_EMPTY_DIR_ICON)
-            .or_else(|| vars.get(vars::EZA_NO_EMPTY_DIR_ICON))
-            .or_else(|| vars.get(vars::EXA_NO_EMPTY_DIR_ICON))
-            .is_none();
+        let empty_dir_probe = deduce_empty_dir_probe(matches, vars, config);
 
         let wsl_distro = vars
             .get(vars::WSL_DISTRO_NAME)
@@ -73,12 +73,95 @@ impl Options {
             absolute,
             short_nix,
             show_symlink_targets,
-            empty_dir_icon,
+            empty_dir_probe,
             is_a_tty,
             wsl_distro,
             pathext,
         })
     }
+}
+
+fn parse_probe_when(raw: &str) -> Option<ShowWhen> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "always" => Some(ShowWhen::Always),
+        "auto" | "automatic" => Some(ShowWhen::Auto),
+        "never" => Some(ShowWhen::Never),
+        _ => None,
+    }
+}
+
+fn auto_with_configured_paths<V: Vars>(vars: &V, config: &FileConfig) -> EmptyDirProbe {
+    let Some(entries) = &config.icons.probe_empty_dirs_paths else {
+        return EmptyDirProbe::Auto;
+    };
+    let home = vars
+        .get(vars::HOME)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| vars.platform_home_dir());
+    let paths: Vec<PathBuf> = entries
+        .iter()
+        .filter(|entry| !entry.trim().is_empty())
+        .map(|entry| {
+            let expanded = expand_home_path(OsStr::new(entry), home.as_deref());
+            normalize_lexical(&expanded)
+        })
+        .collect();
+    if paths.is_empty() {
+        EmptyDirProbe::Auto
+    } else {
+        EmptyDirProbe::AutoWithPaths(paths)
+    }
+}
+
+fn deduce_empty_dir_probe<V: Vars>(
+    matches: &ArgMatches,
+    vars: &V,
+    config: &FileConfig,
+) -> EmptyDirProbe {
+    if let Some(when) = matches.get_one::<ShowWhen>("probe-empty-dirs").copied() {
+        return match when {
+            ShowWhen::Always => EmptyDirProbe::Always,
+            ShowWhen::Never => EmptyDirProbe::Never,
+            ShowWhen::Auto => auto_with_configured_paths(vars, config),
+        };
+    }
+
+    if let Some(when) = vars
+        .get(vars::LEZ_PROBE_EMPTY_DIRS)
+        .and_then(|v| parse_probe_when(&v.to_string_lossy()))
+    {
+        return match when {
+            ShowWhen::Always => EmptyDirProbe::Always,
+            ShowWhen::Never => EmptyDirProbe::Never,
+            ShowWhen::Auto => auto_with_configured_paths(vars, config),
+        };
+    }
+
+    // Legacy presence-is-switch env vars disable probing unless overridden above.
+    if vars
+        .get(vars::LEZ_NO_EMPTY_DIR_ICON)
+        .or_else(|| vars.get(vars::EZA_NO_EMPTY_DIR_ICON))
+        .or_else(|| vars.get(vars::EXA_NO_EMPTY_DIR_ICON))
+        .is_some()
+    {
+        return EmptyDirProbe::Never;
+    }
+
+    if let Some(when) = config
+        .icons
+        .probe_empty_dirs
+        .as_deref()
+        .and_then(parse_probe_when)
+    {
+        return match when {
+            ShowWhen::Always => EmptyDirProbe::Always,
+            ShowWhen::Never => EmptyDirProbe::Never,
+            ShowWhen::Auto => auto_with_configured_paths(vars, config),
+        };
+    }
+
+    auto_with_configured_paths(vars, config)
 }
 
 impl Classify {
@@ -626,14 +709,18 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_directory_icon_is_on_unless_a_variable_turns_it_off() {
-        let opts = |vars: &MockVars| {
-            Options::deduce(&mock_cli(vec![""]), vars, false, &FileConfig::default())
+    fn empty_dir_probe_precedence() {
+        let probe = |args: Vec<&str>, vars: &MockVars, config: &FileConfig| {
+            Options::deduce(&mock_cli(args), vars, false, config)
                 .expect("options should deduce")
-                .empty_dir_icon
+                .empty_dir_probe
         };
 
-        assert!(opts(&MockVars::default()), "on by default");
+        assert_eq!(
+            probe(vec![""], &MockVars::default(), &FileConfig::default()),
+            EmptyDirProbe::Auto,
+            "auto by default"
+        );
 
         for name in [
             vars::LEZ_NO_EMPTY_DIR_ICON,
@@ -642,8 +729,69 @@ mod tests {
         ] {
             let mut vars = MockVars::default();
             vars.set(name, &OsString::from("1"));
-            assert!(!opts(&vars), "{name} should turn it off");
+            assert_eq!(
+                probe(vec![""], &vars, &FileConfig::default()),
+                EmptyDirProbe::Never,
+                "{name} should disable probing"
+            );
         }
+
+        // Config paths attach in Auto mode and expand `~/`.
+        let mut cfg = FileConfig::default();
+        cfg.icons.probe_empty_dirs_paths = Some(vec![
+            "/mnt/user/projects".to_string(),
+            "~/mnt/work".to_string(),
+            "   ".to_string(),
+        ]);
+        let mut home_vars = MockVars::default();
+        home_vars.set(vars::HOME, &OsString::from("/home/tester"));
+        let expected_paths = vec![
+            normalize_lexical(std::path::Path::new("/mnt/user/projects")),
+            normalize_lexical(std::path::Path::new("/home/tester/mnt/work")),
+        ];
+        assert_eq!(
+            probe(vec![""], &home_vars, &cfg),
+            EmptyDirProbe::AutoWithPaths(expected_paths.clone())
+        );
+
+        // Config mode `always` ignores path list; `auto` keeps it.
+        cfg.icons.probe_empty_dirs = Some("always".to_string());
+        assert_eq!(probe(vec![""], &home_vars, &cfg), EmptyDirProbe::Always);
+        cfg.icons.probe_empty_dirs = Some("never".to_string());
+        assert_eq!(probe(vec![""], &home_vars, &cfg), EmptyDirProbe::Never);
+
+        // Legacy NO_EMPTY_DIR_ICON overrides config `always`.
+        cfg.icons.probe_empty_dirs = Some("always".to_string());
+        let mut legacy_vars = MockVars::default();
+        legacy_vars.set(vars::HOME, &OsString::from("/home/tester"));
+        legacy_vars.set(vars::LEZ_NO_EMPTY_DIR_ICON, &OsString::from("1"));
+        assert_eq!(probe(vec![""], &legacy_vars, &cfg), EmptyDirProbe::Never);
+
+        // LEZ_PROBE_EMPTY_DIRS overrides legacy NO_EMPTY_DIR_ICON and config.
+        let mut env_vars = MockVars::default();
+        env_vars.set(vars::HOME, &OsString::from("/home/tester"));
+        env_vars.set(vars::LEZ_NO_EMPTY_DIR_ICON, &OsString::from("1"));
+        env_vars.set(vars::LEZ_PROBE_EMPTY_DIRS, &OsString::from("auto"));
+        assert_eq!(
+            probe(vec![""], &env_vars, &cfg),
+            EmptyDirProbe::AutoWithPaths(expected_paths.clone())
+        );
+        env_vars.set(vars::LEZ_PROBE_EMPTY_DIRS, &OsString::from("always"));
+        assert_eq!(probe(vec![""], &env_vars, &cfg), EmptyDirProbe::Always);
+
+        // CLI overrides everything.
+        assert_eq!(
+            probe(vec!["--probe-empty-dirs=never"], &env_vars, &cfg),
+            EmptyDirProbe::Never
+        );
+        assert_eq!(
+            probe(vec!["--probe-empty-dirs=auto"], &env_vars, &cfg),
+            EmptyDirProbe::AutoWithPaths(expected_paths)
+        );
+        assert_eq!(
+            probe(vec!["--probe-empty-dirs"], &legacy_vars, &cfg),
+            EmptyDirProbe::Always
+        );
     }
 
     #[test]
@@ -790,7 +938,7 @@ mod tests {
                 short_nix: false,
                 show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
                 is_a_tty: true,
-                empty_dir_icon: true,
+                empty_dir_probe: EmptyDirProbe::Auto,
                 wsl_distro: None,
                 pathext: None,
             })

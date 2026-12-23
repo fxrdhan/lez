@@ -125,7 +125,7 @@ impl Render<'_> {
         let icon = theme_entry
             .as_ref()
             .and_then(|found| found.style.icon.as_ref());
-        let (built_in, source) = icon_with_source(file, self.file_style.empty_dir_icon);
+        let (built_in, source) = icon_with_source(file, &self.file_style.empty_dir_probe);
 
         let (glyph, from) = match icon.and_then(|icon| icon.glyph.as_ref()) {
             Some(glyph) => (
@@ -238,6 +238,12 @@ fn icon_source(source: IconSource, file: &File<'_>) -> String {
         }
         IconSource::EmptyDirectory => "the built-in icon for an empty directory".into(),
         IconSource::Directory => "the built-in directory icon".into(),
+        IconSource::DirectoryNotProbed => {
+            "the built-in directory icon (empty-directory probing disabled)".into()
+        }
+        IconSource::DirectoryRemoteSkipped => {
+            "the built-in directory icon (empty-directory probing skipped on remote/FUSE/automount filesystem)".into()
+        }
         IconSource::FileName => format!("the built-in icon for files named `{}`", file.name),
         IconSource::Extension => format!(
             "the built-in icon for the extension `{}`",

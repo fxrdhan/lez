@@ -1,12 +1,12 @@
 # Nushell rewrites `--flag=value` into two arguments for any flag this file
-# declares, and rejects it outright for a flag declared without a type. Nine
+# declares, and rejects it outright for a flag declared without a type. Ten
 # of lez's flags only accept a value with an equals sign, so declaring them
 # here is what breaks them: `lez --color=always` becomes a parse error, and
 # `lez --loc=lines` reaches the binary as `--loc lines`, where `lines` is read
 # as a path. Left undeclared they pass through untouched and work, at the cost
 # of not being listed here. They are: --classify/-F, --color, --colour,
-# --color-scale, --colour-scale, --icons, --quotes, --hyperlink, --absolute,
-# --code and --loc.
+# --color-scale, --colour-scale, --icons, --probe-empty-dirs, --quotes,
+# --hyperlink, --absolute, --code and --loc.
 export extern "lez" [
     --version                  # Show version of lez
     -v                         # Sort numerically within names, as ls -v does (the default)

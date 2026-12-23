@@ -14,23 +14,24 @@ Register-ArgumentCompleter -Native -CommandName 'eza' -ScriptBlock {
     $ArrayCodeMode       = @('lines', 'percent', 'both')
     $ArrayShell          = @('bash', 'zsh', 'fish', 'nushell', 'powershell')
 
-    # Nine flags take an optional value and only accept it with an equals sign,
+    # Ten flags take an optional value and only accept it with an equals sign,
     # as `eza --absolute=on`. Offering these after a space would build a command
     # line the parser reads differently from what the user meant: the value
     # lands as a path and the flag falls back to its default. PowerShell keeps
     # `--absolute=on` as one token, so they are completed as whole words.
     $EqualsFlags = [ordered]@{
-        '--absolute'     = $ArrayAbsolute
-        '--classify'     = $ArrayWhen
-        '--code'         = $ArrayCodeMode
-        '--color'        = $ArrayWhen
-        '--colour'       = $ArrayWhen
-        '--color-scale'  = $ArrayColorScale
-        '--colour-scale' = $ArrayColorScale
-        '--hyperlink'    = $ArrayWhen
-        '--icons'        = $ArrayWhen
-        '--loc'          = $ArrayCodeMode
-        '--quotes'       = $ArrayWhen
+        '--absolute'         = $ArrayAbsolute
+        '--classify'         = $ArrayWhen
+        '--code'             = $ArrayCodeMode
+        '--color'            = $ArrayWhen
+        '--colour'           = $ArrayWhen
+        '--color-scale'      = $ArrayColorScale
+        '--colour-scale'     = $ArrayColorScale
+        '--hyperlink'        = $ArrayWhen
+        '--icons'            = $ArrayWhen
+        '--loc'              = $ArrayCodeMode
+        '--probe-empty-dirs' = $ArrayWhen
+        '--quotes'           = $ArrayWhen
     }
 
     $commandElements = $commandAst.CommandElements
@@ -182,6 +183,7 @@ Register-ArgumentCompleter -Native -CommandName 'eza' -ScriptBlock {
             [CompletionResult]::new('--theme'                    ,'theme'               , [CompletionResultType]::ParameterName, 'use themes/NAME.yml from the configuration directory')
         #   [CompletionResult]::new('--colour-scale-mode'        ,'colorscalemode'      , [CompletionResultType]::ParameterName, 'use gradient or fixed colors in --color-scale (fixed, gradient)')
             [CompletionResult]::new('--icons'                    ,'icons'               , [CompletionResultType]::ParameterName, 'when to display icons (always, auto, never)')
+            [CompletionResult]::new('--probe-empty-dirs'         ,'probeemptydirs'      , [CompletionResultType]::ParameterName, 'when to probe directories for emptiness (always, auto, never)')
             [CompletionResult]::new('--quotes'                  ,'quotes'             , [CompletionResultType]::ParameterName, 'when to quote filenames (always, auto, never)')
             [CompletionResult]::new('--no-quotes'                ,'noquotes'            , [CompletionResultType]::ParameterName, 'don''t quote file names with spaces')
         #   [CompletionResult]::new('-N'                         ,'literal'             , [CompletionResultType]::ParameterName, 'print file names without quoting, as ls -N does')

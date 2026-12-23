@@ -138,8 +138,69 @@ pub(crate) fn is_remote_or_automount_fstype(fstype: &str) -> bool {
         || lower.contains("fuse")
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn normalize_lexical(path: &std::path::Path) -> PathBuf {
+/// Policy controlling whether `File::is_empty_dir_with` probes the filesystem
+/// to distinguish empty directories from populated ones.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum EmptyDirProbe {
+    /// Probe local filesystems; skip remote, FUSE, and automount filesystems.
+    #[default]
+    Auto,
+    /// Probe local filesystems and any path at or beneath these lexically
+    /// normalized prefixes, even on remote, FUSE, or automount filesystems.
+    AutoWithPaths(Vec<PathBuf>),
+    /// Always probe directories, including on remote, FUSE, and automount
+    /// filesystems.
+    Always,
+    /// Never probe directories (zero per-directory `stat` / `read_dir`).
+    Never,
+}
+
+/// Outcome of consulting an [`EmptyDirProbe`] for a single path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyDirProbeDecision {
+    Probe,
+    Disabled,
+    SkippedRemoteOrAutomount,
+}
+
+impl EmptyDirProbe {
+    /// Decides whether `path` should be probed for emptiness using the active
+    /// mount table to detect remote, FUSE, and automount filesystems.
+    #[must_use]
+    pub fn decide(&self, path: &std::path::Path) -> EmptyDirProbeDecision {
+        self.decide_with(path, is_on_remote_or_automount)
+    }
+
+    pub(crate) fn decide_with(
+        &self,
+        path: &std::path::Path,
+        is_remote: impl FnOnce(&std::path::Path) -> bool,
+    ) -> EmptyDirProbeDecision {
+        match self {
+            Self::Never => EmptyDirProbeDecision::Disabled,
+            Self::Always => EmptyDirProbeDecision::Probe,
+            Self::Auto => {
+                if is_remote(path) {
+                    EmptyDirProbeDecision::SkippedRemoteOrAutomount
+                } else {
+                    EmptyDirProbeDecision::Probe
+                }
+            }
+            Self::AutoWithPaths(allowed) => {
+                let abs = normalize_lexical(path);
+                if allowed.iter().any(|prefix| abs.starts_with(prefix)) {
+                    EmptyDirProbeDecision::Probe
+                } else if is_remote(&abs) {
+                    EmptyDirProbeDecision::SkippedRemoteOrAutomount
+                } else {
+                    EmptyDirProbeDecision::Probe
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn normalize_lexical(path: &std::path::Path) -> PathBuf {
     use std::path::Component;
 
     let base = if path.is_absolute() {
@@ -219,5 +280,68 @@ mod tests {
         for fs in ["apfs", "ext4", "btrfs", "xfs", "tmpfs", "zfs", "hfs"] {
             assert!(!is_remote_or_automount_fstype(fs), "expected local: {fs}");
         }
+    }
+
+    #[test]
+    fn empty_dir_probe_decisions() {
+        use std::path::Path;
+
+        assert_eq!(
+            EmptyDirProbe::Auto.decide_with(Path::new("/tmp/local"), |_| false),
+            EmptyDirProbeDecision::Probe
+        );
+        assert_eq!(
+            EmptyDirProbe::Auto.decide_with(Path::new("/mnt/user/media"), |_| true),
+            EmptyDirProbeDecision::SkippedRemoteOrAutomount
+        );
+
+        let mut called = false;
+        assert_eq!(
+            EmptyDirProbe::Always.decide_with(Path::new("/mnt/user/media"), |_| {
+                called = true;
+                true
+            }),
+            EmptyDirProbeDecision::Probe
+        );
+        assert!(!called, "Always must not consult mount table");
+
+        for remote in [false, true] {
+            let mut called = false;
+            assert_eq!(
+                EmptyDirProbe::Never.decide_with(Path::new("/tmp/local"), |_| {
+                    called = true;
+                    remote
+                }),
+                EmptyDirProbeDecision::Disabled
+            );
+            assert!(!called, "Never must not consult mount table");
+        }
+
+        let probe =
+            EmptyDirProbe::AutoWithPaths(vec![normalize_lexical(Path::new("/mnt/user/projects"))]);
+        assert_eq!(
+            probe.decide_with(Path::new("/mnt/user/projects"), |_| true),
+            EmptyDirProbeDecision::Probe
+        );
+        assert_eq!(
+            probe.decide_with(Path::new("/mnt/user/projects/app/empty"), |_| true),
+            EmptyDirProbeDecision::Probe
+        );
+        assert_eq!(
+            probe.decide_with(Path::new("/mnt/user/projects2"), |_| true),
+            EmptyDirProbeDecision::SkippedRemoteOrAutomount
+        );
+        assert_eq!(
+            probe.decide_with(Path::new("/mnt/user/media"), |_| true),
+            EmptyDirProbeDecision::SkippedRemoteOrAutomount
+        );
+        assert_eq!(
+            probe.decide_with(Path::new("/tmp/work"), |_| false),
+            EmptyDirProbeDecision::Probe
+        );
+        assert_eq!(
+            probe.decide_with(Path::new("/mnt/user/media/../projects/sub"), |_| true),
+            EmptyDirProbeDecision::Probe
+        );
     }
 }

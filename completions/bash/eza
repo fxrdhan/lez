@@ -55,6 +55,11 @@ _eza() {
             return
             ;;
 
+        --probe-empty-dirs)
+            _eza_equals_values 'always automatic auto never'
+            return
+            ;;
+
         --quotes)
             _eza_equals_values 'always automatic auto never'
             return
@@ -133,7 +138,7 @@ _eza() {
 
     case "$cur" in
         --*)
-            parse_help=$(eza --help | grep -oE ' (--[[:alnum:]@-]+)' | tr -d ' ' | grep -v '\--colo' | sed -E 's/^(--(absolute|classify|code|loc|quotes|icons|hyperlink))$/\1=/')
+            parse_help=$(eza --help | grep -oE ' (--[[:alnum:]@-]+)' | tr -d ' ' | grep -v '\--colo' | sed -E 's/^(--(absolute|classify|code|loc|quotes|icons|probe-empty-dirs|hyperlink))$/\1=/')
             completions=$(echo '--color= --colour= --color-scale= --colour-scale= --color-scale-mode --colour-scale-mode' "$parse_help")
             mapfile -t COMPREPLY < <(compgen -W "$completions" -- "$cur")
             _eza_hold_the_equals_sign

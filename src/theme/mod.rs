@@ -9,7 +9,7 @@ use nu_ansi_term::Style;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::fs::File;
+use crate::fs::{EmptyDirProbe, File};
 use crate::info::filetype::FileType;
 
 pub mod color_scale;
@@ -78,6 +78,10 @@ pub struct Theme {
     /// differ lets a listing skip the work of choosing between them, and
     /// part of that work costs a `stat` for every regular file.
     pub plain: bool,
+
+    /// Policy governing whether `.default_directory_empty` probes the
+    /// filesystem on remote, FUSE, or automount mounts (or at all).
+    pub empty_dir_probe: EmptyDirProbe,
 }
 
 impl Options {
@@ -128,6 +132,7 @@ impl Options {
                             ui,
                             exts: Box::new(NoFileStyle),
                             plain: true,
+                            empty_dir_probe: EmptyDirProbe::Auto,
                         };
                     }
                     // The theme file takes the place of `LS_COLORS`, which is
@@ -147,6 +152,7 @@ impl Options {
                         ui,
                         exts,
                         plain: false,
+                        empty_dir_probe: EmptyDirProbe::Auto,
                     };
                 }
                 self.default_theme(use_colours)
@@ -168,6 +174,7 @@ impl Options {
                 ui,
                 exts: Box::new(NoFileStyle),
                 plain: true,
+                empty_dir_probe: EmptyDirProbe::Auto,
             };
         }
         let (exts, use_default_filetypes) = self.definitions.parse_color_vars(&mut ui, true);
@@ -181,6 +188,7 @@ impl Options {
             ui,
             exts,
             plain: false,
+            empty_dir_probe: EmptyDirProbe::Auto,
         }
     }
 }
@@ -753,7 +761,7 @@ impl Theme {
             && !has_specific_icon(file)
         {
             if ext_overrides.contains_key(FileDefaults::DIRECTORY_EMPTY)
-                && file.is_empty_dir()
+                && file.is_empty_dir_with(&self.empty_dir_probe)
                 && let Some(file_override) = ext_overrides.get(FileDefaults::DIRECTORY_EMPTY)
             {
                 return Some((file_override, ThemeEntry::EmptyDirectoryDefault));
@@ -1304,6 +1312,7 @@ mod customs_test {
             ui,
             exts: Box::new(NoFileStyle),
             plain: false,
+            empty_dir_probe: EmptyDirProbe::Auto,
         };
 
         // 1. File with unmapped extension -> .default_file (📄)
@@ -1371,6 +1380,7 @@ mod customs_test {
             ui,
             exts: Box::new(NoFileStyle),
             plain: false,
+            empty_dir_probe: EmptyDirProbe::Auto,
         };
 
         // Extensionless file falls back to .default_file when .default_file_unknown is not set
