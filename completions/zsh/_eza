@@ -114,7 +114,7 @@ __eza() {
         \*{-e,--tags}"[List each file's color tags stored in extended attributes]" \
         \*{-M,--mounts}"[Show mount details (long mode only)]" \
         '*:filename:_files' \
-        \*--smart-group"[Only show group if it has a different name from owner]" \
+        \*--smart-group"[Only show group if it has a different name from owner (with --group)]" \
         \*--owner-width="[Cut user and group names wider than COLS columns]:(cols):" \
         \*--stdin"[When piping to eza. Read file names from stdin]" \
         \*--stdin0"[Like --stdin, but paths are separated by NUL]" \

@@ -434,7 +434,7 @@ fn every_config_key_does_what_its_flag_does() {
     let octal = ["-l", "--no-filesize", "--no-user", "--no-time"];
     let timed = ["-l", "--no-permissions", "--no-filesize", "--no-user"];
 
-    let cases: [(&str, &[&str], &[&str]); 41] = [
+    let cases: [(&str, &[&str], &[&str]); 40] = [
         ("[display]\nmode = \"tree\"", &[], &["--tree"]),
         ("[display]\nmode = \"long\"", &[], &["-l"]),
         ("[display]\nmode = \"lines\"", &["--width=200"], &["-1"]),
@@ -457,7 +457,6 @@ fn every_config_key_does_what_its_flag_does() {
         ("[display]\noctal_permissions = true", &octal, &["-o"]),
         ("[display]\ndereference = true", &long, &["-X"]),
         ("[display]\nfile_flags = true", &long, &["-O"]),
-        ("[display]\nsmart_group = true", &long, &["--smart-group"]),
         ("[display]\nowner_width = 2", &numeric, &["--owner-width=2"]),
         ("[display]\nabsolute = \"on\"", &["-1"], &["--absolute=on"]),
         (
@@ -536,6 +535,64 @@ fn every_config_key_does_what_its_flag_does() {
             "{toml}"
         );
         assert_ne!(from_flags, run(base, &[]), "{toml} changes nothing");
+    }
+
+    // `smart_group` modifies `--group` and must not turn on the group column
+    // when neither `-g` nor `group = true` is set.
+    std::fs::write(&path, "[display]\nsmart_group = true\n").expect("write the config");
+    assert_eq!(
+        run(&[&["--config", path_arg][..], &long].concat(), &[]),
+        run(&long, &[])
+    );
+    // With `-g`, `smart_group = true` matches `--smart-group`; also verify it
+    // changes the listing whenever either `a.rs` or `/` has a matching owner
+    // and group (not guaranteed inside a Nix build sandbox where `/` is
+    // 65534:100 and the build user's uid/gid may differ).
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let smart_group_candidates: [&[&str]; 2] = [
+            &[
+                "-l",
+                "--no-permissions",
+                "--no-filesize",
+                "--no-time",
+                "-g",
+                "a.rs",
+            ],
+            &[
+                "-l",
+                "--no-permissions",
+                "--no-filesize",
+                "--no-time",
+                "-d",
+                "-n",
+                "-g",
+                "/",
+            ],
+        ];
+        let mut smart_group_changed = false;
+        for base in smart_group_candidates {
+            let from_flag = run(&[base, &["--smart-group"]].concat(), &[]);
+            assert_eq!(
+                run(&[&["--config", path_arg][..], base].concat(), &[]),
+                from_flag,
+                "[display]\nsmart_group = true ({base:?})"
+            );
+            if from_flag != run(base, &[]) {
+                smart_group_changed = true;
+            }
+        }
+        let a_meta = std::fs::metadata(repo.path().join("a.rs")).expect("stat a.rs");
+        let root_meta = std::fs::metadata("/").expect("stat /");
+        let a_same_name = crate::common::owner_name(a_meta.uid(), true)
+            == crate::common::owner_name(a_meta.gid(), false);
+        if a_same_name || root_meta.uid() == root_meta.gid() {
+            assert!(
+                smart_group_changed,
+                "[display]\nsmart_group = true changed nothing despite matching owner and group"
+            );
+        }
     }
 
     // `extended` needs an attribute to show; set last, so it cannot touch

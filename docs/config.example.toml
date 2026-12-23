@@ -81,7 +81,7 @@
 # Show BSD / macOS / Windows file flags
 # file_flags = false
 
-# Only show group column if group name differs from owner
+# Only show group if its name differs from owner (requires group = true or -g)
 # smart_group = false
 
 # Cut user and group names wider than this many columns (0 leaves them whole)

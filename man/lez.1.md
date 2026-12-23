@@ -356,7 +356,7 @@ These options are available when running with `--long` (`-l`):
 : List each file’s group.
 
 `--smart-group`
-: Only show group if it has a different name from owner. Automatically enables the group column in long view.
+: Only show group if it has a different name from owner. Modifies `--group` (`-g`) and does not enable the group column on its own.
 
 `-h`, `--header`
 : Add a header row to each column.
@@ -671,7 +671,7 @@ The fields are named after the columns, and the options that add a column add it
 : The allocated size, in bytes with `--blocksize` or in blocks with `--blocks`.
 
 `"User"`, `"Group"`
-: The owner, unless `--no-user` is given, and the group, with `--group` or `--smart-group`.
+: The owner, unless `--no-user` is given, and the group, with `--group`.
 
 `"Links"`, `"inode"`
 : The number of hard links, with `--links`, and the inode number, with `--inode`.

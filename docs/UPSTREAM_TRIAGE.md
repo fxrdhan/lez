@@ -279,7 +279,7 @@ Run against v0.29.1 on macOS, and on Linux (`rust:1-bookworm`) where a row says 
 | [#1361](https://github.com/eza-community/eza/issues/1361) | `-Ta` over a tree with hidden directories and links to `.`, `..` and its own root | ends at once, no link followed. Not tried on a whole home directory, which is what the reporter listed |
 | [#1444](https://github.com/eza-community/eza/issues/1444) | `a`, `b\302\237` and `c` in one directory, grid and `-1` | all three listed, the second as `$'b\302\237'` |
 | [#1578](https://github.com/eza-community/eza/issues/1578) | theme with `extensions: nix: {icon: {glyph: "❄"}}` beside a `filenames: Desktop` entry | `flake.nix` takes the glyph and every other icon stays. A `Desktop` directory keeps its folder icon, as in #1116 |
-| [#1648](https://github.com/eza-community/eza/issues/1648) | `-l --smart-group` on a file whose group is not its owner's | the group is shown without `--group` |
+| [#1648](https://github.com/eza-community/eza/issues/1648) | `-l --smart-group` on a file whose group is not its owner's | the group was shown without `--group` in v0.29.1 (reverted after [fxrdhan/lez#242](https://github.com/fxrdhan/lez/issues/242); see *Reproduced but Still Open / By Design* below) |
 | [#1674](https://github.com/eza-community/eza/issues/1674) | `TZ=Europe/Berlin`, files dated midnight on 2010-12-14 and 2014-05-20, on macOS and on Linux | `14 Dec 2010` and `20 May 2014`, as `ls` gives |
 | [#1706](https://github.com/eza-community/eza/issues/1706) | `git init`, `git add README.md`, `-l --git` | `N-`, which `lez(1)` gives as a new file, staged. Status comes from libgit2, so no `git` process is expected. Not tried under WSL |
 | [#1781](https://github.com/eza-community/eza/issues/1781) | `-l --color-scale=age -T -L 2`, with and without `--total-size --git` | each row takes the colour of its own age, at both levels |
@@ -303,6 +303,7 @@ Run against v0.30.0 on macOS, as a user who is not root. These are the four bug 
 |---|---|
 | [#541](https://github.com/eza-community/eza/issues/541) | By design. A static musl binary cannot load the system's NSS modules, so it reads names from `/etc/passwd` and `/etc/group` alone. On Linux, with a user known only through `libnss-extrausers`, the glibc build lists `ldapuser g0620` and the musl build `31128555 20620`. The release carries both builds, the installer takes the musl one only where the C library is musl, and `INSTALL.md` says which to prefer. |
 | [#1489](https://github.com/eza-community/eza/issues/1489) | By design. A symlink's arrow is bright black (`1;90`) and temporary files such as `.bak` are dim (`2`), which some dark themes hide. `xx` and `tm` in `LEZ_COLORS` change them. |
+| [#1648](https://github.com/eza-community/eza/issues/1648) | By design (reverted after [fxrdhan/lez#242](https://github.com/fxrdhan/lez/issues/242)). `--smart-group` customises how `--group` renders the group column and intentionally does not enable `--group` on its own, matching every other modifier option in `lez` (`--git-glyphs`, `--color-scale-mode`, `--probe-empty-dirs`) so aliases and config files can set it passively. `--help`, `lez(1)`, and `docs/OPTIONS.md` state that it applies with `--group`. |
 
 ### Pending Decisions
 

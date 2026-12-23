@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 fxrdhan
 // SPDX-License-Identifier: EUPL-1.2
 
-//! `--smart-group` turns on the group column and writes `:` in it where the
-//! group is named after the file's owner (or, with `-n`, has the owner's
-//! number). How the cell is drawn is unit tested with mock users in
+//! `--smart-group` customises the group column (enabled with `-g`/`--group`)
+//! by writing `:` where the group is named after the file's owner (or, with
+//! `-n`, has the owner's number). Without `--group`, it does not turn on the
+//! group column on its own, so aliases and config files can set it passively.
+//! How the cell is drawn is unit tested with mock users in
 //! `src/output/render/groups.rs`; these runs check the flag reaches it, with
 //! the owner and group names read from the system as the oracle.
 
@@ -91,29 +93,33 @@ fn long(dir: &TempTestDir, flags: &[&str]) -> String {
 }
 
 #[test]
-fn the_flag_shows_the_group_column_with_a_colon_for_the_owners_namesake() {
+fn the_flag_alone_does_not_enable_the_group_column() {
+    let dir = fixture("smart_no_group");
+    assert_eq!(long(&dir, &["--smart-group"]), long(&dir, &[]));
+    assert_eq!(long(&dir, &["-n", "--smart-group"]), long(&dir, &["-n"]));
+    assert_eq!(long(&dir, &["-h", "--smart-group"]), long(&dir, &["-h"]));
+}
+
+#[test]
+fn the_flag_with_group_shows_a_colon_for_the_owners_namesake() {
     let dir = fixture("smart");
     let smart = expected(&dir, false, true, false);
-    for flags in [
-        &["--smart-group"][..],
-        &["-g", "--smart-group"],
-        &["--smart-group", "-g"],
-    ] {
+    for flags in [&["-g", "--smart-group"][..], &["--smart-group", "-g"]] {
         assert_eq!(long(&dir, flags), smart, "{flags:?}");
     }
     assert_eq!(long(&dir, &["-g"]), expected(&dir, false, false, false));
     assert_eq!(
-        long(&dir, &["-n", "--smart-group"]),
+        long(&dir, &["-g", "-n", "--smart-group"]),
         expected(&dir, true, true, false)
     );
     assert_eq!(
-        long(&dir, &["-h", "--smart-group"]),
+        long(&dir, &["-g", "-h", "--smart-group"]),
         expected(&dir, false, true, true)
     );
 }
 
-/// JSON is data, so it names the group even where the listing writes `:`;
-/// without the flag there is no group at all.
+/// JSON is data, so with `-g` it names the group even where the listing writes
+/// `:`; without `-g`, `--smart-group` alone emits no `"Group"` field.
 #[test]
 fn json_names_the_group_whatever_the_owner() {
     let dir = fixture("smart_json");
@@ -125,7 +131,7 @@ fn json_names_the_group_whatever_the_owner() {
         serde_json::json!({"User": user, "Group": group})
     };
     assert_eq!(
-        json(&["--smart-group"]),
+        json(&["-g", "--smart-group"]),
         serde_json::json!({"other": owners("other"), "own": owners("own")})
     );
     // With `-n` both are numbers, the group's even where they match.
@@ -134,15 +140,15 @@ fn json_names_the_group_whatever_the_owner() {
         serde_json::json!({"User": user, "Group": group})
     };
     assert_eq!(
-        json(&["--smart-group", "-n"]),
+        json(&["-g", "--smart-group", "-n"]),
         serde_json::json!({"other": numbers("other"), "own": numbers("own")})
     );
-    assert_eq!(json(&["-g"]), json(&["--smart-group"]));
+    assert_eq!(json(&["-g"]), json(&["-g", "--smart-group"]));
     let user = |name: &str| owners(name)["User"].clone();
-    assert_eq!(
-        json(&[]),
-        serde_json::json!({"other": {"User": user("other")}, "own": {"User": user("own")}})
-    );
+    let without_group =
+        serde_json::json!({"other": {"User": user("other")}, "own": {"User": user("own")}});
+    assert_eq!(json(&[]), without_group);
+    assert_eq!(json(&["--smart-group"]), without_group);
 }
 
 #[test]

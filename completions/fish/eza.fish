@@ -98,7 +98,7 @@ complete -c eza -l absolute -d "Display entries with their absolute path" -x -n 
   follow\t'Show absolute path with followed symlinks'
   off\t'Do not show the absolute path'
 "
-complete -c eza -l smart-group -d "Only show group if it has a different name from owner"
+complete -c eza -l smart-group -d "Only show group if it has a different name from owner (with --group)"
 complete -c eza -l owner-width -d "Cut user and group names wider than COLS columns" -x
 complete -c eza -l mime-types -d "Determine file MIME types to better inform styling decisions (unix only)"
 

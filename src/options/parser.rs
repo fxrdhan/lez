@@ -280,7 +280,7 @@ fn long_view_options(command: clap::Command) -> clap::Command {
         .arg(arg!(--blocks "list number of allocated file system blocks")
             .overrides_with("blocksize"))
         .arg(arg!(-g --group "list each file's group"))
-        .arg(arg!(--"smart-group" "only show group if it has a different name from owner"))
+        .arg(arg!(--"smart-group" "only show group if it has a different name from owner (with --group)"))
         .arg(arg!(-n --numeric "show user and group as their numeric IDs"))
         .arg(arg!(--"owner-width" <COLS> "cut user and group names to COLS columns, ending in an ellipsis")
             .value_parser(value_parser!(u16).range(1..)))

@@ -701,14 +701,12 @@ impl Columns {
             || matches.get_flag("blocks")
             || config.display.blocksize.unwrap_or(false)
             || config.display.blocks.unwrap_or(false);
-        // `--smart-group` only controls *how* the group is rendered; on its own
-        // it would have no effect because the group column is hidden unless
-        // `--group` is given. Treat it as implying `--group` so the column
-        // actually shows up.
-        let group = matches.get_flag("group")
-            || matches.get_flag("smart-group")
-            || config.display.group.unwrap_or(false)
-            || config.display.smart_group.unwrap_or(false);
+        // `--smart-group` only customises how the group column is rendered when
+        // `--group` is active; like other modifier options (`--git-glyphs`,
+        // `--color-scale-mode`, `--probe-empty-dirs`), it does not enable its
+        // parent feature on its own so aliases and config files can set it
+        // passively.
+        let group = matches.get_flag("group") || config.display.group.unwrap_or(false);
         let inode = matches.get_flag("inode") || config.display.inode.unwrap_or(false);
         let links = matches.get_flag("links") || config.display.links.unwrap_or(false);
         let octal = matches.get_flag("octal-permissions")
@@ -2545,14 +2543,21 @@ mod tests {
     }
 
     #[test]
-    fn deduce_columns_smart_group_implies_group() {
-        let columns = Columns::deduce(
-            &mock_cli(vec!["--smart-group"]),
-            &MockVars::default(),
-            &FileConfig::default(),
-        )
-        .unwrap();
-        assert!(columns.group);
+    fn deduce_columns_smart_group_does_not_imply_group() {
+        let cli = mock_cli(vec!["--smart-group"]);
+        let columns = Columns::deduce(&cli, &MockVars::default(), &FileConfig::default()).unwrap();
+        assert!(!columns.group);
+        assert_eq!(
+            GroupFormat::deduce(&cli, &FileConfig::default()),
+            GroupFormat::Smart
+        );
+
+        let mut config = FileConfig::default();
+        config.display.smart_group = Some(true);
+        let empty = mock_cli(vec![""]);
+        let configured = Columns::deduce(&empty, &MockVars::default(), &config).unwrap();
+        assert!(!configured.group);
+        assert_eq!(GroupFormat::deduce(&empty, &config), GroupFormat::Smart);
     }
 
     #[test]
@@ -2602,6 +2607,14 @@ mod tests {
         )
         .unwrap();
         assert!(columns_long.group);
+
+        let mut config = FileConfig::default();
+        config.display.smart_group = Some(true);
+        let cli_group = mock_cli(vec!["-g"]);
+        let columns_configured =
+            Columns::deduce(&cli_group, &MockVars::default(), &config).unwrap();
+        assert!(columns_configured.group);
+        assert_eq!(GroupFormat::deduce(&cli_group, &config), GroupFormat::Smart);
     }
 
     #[test]
