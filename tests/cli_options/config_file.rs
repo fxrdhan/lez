@@ -434,7 +434,7 @@ fn every_config_key_does_what_its_flag_does() {
     let octal = ["-l", "--no-filesize", "--no-user", "--no-time"];
     let timed = ["-l", "--no-permissions", "--no-filesize", "--no-user"];
 
-    let cases: [(&str, &[&str], &[&str]); 40] = [
+    let cases: [(&str, &[&str], &[&str]); 41] = [
         ("[display]\nmode = \"tree\"", &[], &["--tree"]),
         ("[display]\nmode = \"long\"", &[], &["-l"]),
         ("[display]\nmode = \"lines\"", &["--width=200"], &["-1"]),
@@ -458,6 +458,11 @@ fn every_config_key_does_what_its_flag_does() {
         ("[display]\ndereference = true", &long, &["-X"]),
         ("[display]\nfile_flags = true", &long, &["-O"]),
         ("[display]\nowner_width = 2", &numeric, &["--owner-width=2"]),
+        (
+            "[display]\nclassify = \"always\"",
+            &["-1"],
+            &["--classify=always"],
+        ),
         ("[display]\nabsolute = \"on\"", &["-1"], &["--absolute=on"]),
         (
             "[display]\nhyperlink = \"always\"",
@@ -594,6 +599,13 @@ fn every_config_key_does_what_its_flag_does() {
             );
         }
     }
+
+    // CLI `--classify=never` overrides `[display] classify = "always"`.
+    std::fs::write(&path, "[display]\nclassify = \"always\"\n").expect("write the config");
+    assert_eq!(
+        run(&["--config", path_arg, "-1", "--classify=never"], &[]),
+        run(&["-1"], &[])
+    );
 
     // `extended` needs an attribute to show; set last, so it cannot touch
     // the cases above.

@@ -61,6 +61,7 @@ pub struct DisplayConfig {
     pub file_flags: Option<bool>,
     pub smart_group: Option<bool>,
     pub owner_width: Option<u16>,
+    pub classify: Option<String>,
     pub absolute: Option<String>,
     pub hyperlink: Option<String>,
     pub quotes: Option<String>,
@@ -159,6 +160,7 @@ impl FileConfig {
             file_flags,
             smart_group,
             owner_width,
+            classify,
             absolute,
             hyperlink,
             quotes,
@@ -553,6 +555,7 @@ mod tests {
 header = true
 size_digits = 4
 time_style = "relative-recent"
+classify = "auto"
 
 [git]
 git = true
@@ -569,6 +572,7 @@ spacing = 2
             config.display.time_style,
             Some("relative-recent".to_string())
         );
+        assert_eq!(config.display.classify, Some("auto".to_string()));
         assert_eq!(config.git.git, Some(true));
         assert_eq!(config.git.git_glyphs, Some(true));
         assert_eq!(config.icons.icons, Some("always".to_string()));
@@ -581,6 +585,7 @@ spacing = 2
 [display]
 header = true
 size_digits = 3
+classify = "auto"
 
 [git]
 git = true
@@ -588,6 +593,7 @@ git = true
         let local_str = r#"
 [display]
 size_digits = 5
+classify = "always"
 
 [git]
 git = false
@@ -599,6 +605,7 @@ git = false
 
         assert_eq!(global.display.header, Some(true)); // inherited from global
         assert_eq!(global.display.size_digits, Some(5)); // overridden by local
+        assert_eq!(global.display.classify.as_deref(), Some("always")); // overridden by local
         assert_eq!(global.git.git, Some(false)); // overridden by local
     }
 
