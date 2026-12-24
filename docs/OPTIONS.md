@@ -10,7 +10,7 @@ SPDX-License-Identifier: EUPL-1.2
 
 Complete reference for `lez`'s CLI flags. The same documentation ships offline in the [`lez(1)` manual page](../man/lez.1.md) (`man lez`) and in `lez --help`.
 
-Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) follow last-flag-wins semantics. Options accepting an explicit value with `=` (marked `=(...)`) require `=` when passing a value.
+Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) follow last-flag-wins semantics. Use `=` to supply an optional value, as in `--classify=always`. Options with a required value, such as `--time`, also accept a space (`--time acc`).
 
 ## Display options
 
@@ -26,7 +26,7 @@ Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) foll
 - **--json**: output file listing and metadata as structured JSON (described under `JSON OUTPUT` in [`lez(1)`](../man/lez.1.md))
 - **--explain**: list each entry with the rule that chose the colour of its name (a glob in `LS_COLORS` or `LEZ_COLORS`, a theme entry, a built-in file type, `di`, `ex`…) and the one that chose its icon
 - **-x**, **--across**: sort the grid across, rather than downwards
-- **-F**, **--classify[=(when)]**: display type indicator by file names (`always`, `auto`, `never`)
+- **-F**, **--classify[=(when)]**: display file type indicators (`always`, `auto`, `never`). Use `-F=always` to set the mode. In `-F always`, `always` is a path.
 - **--color=(when)**, **--colour=(when)**: when to use terminal colours (`always`, `auto`, `never`)
 - **--color-scale=(fields)**, **--colour-scale=(fields)**: highlight levels of `fields` distinctly (`all`, `age`, `size`)
 - **--color-scale-mode=(mode)**, **--colour-scale-mode=(mode)**: use gradient or fixed colours in `--color-scale` (`fixed` or `gradient`)
@@ -54,7 +54,7 @@ Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) foll
 - **-L**, **--level=(depth)**: limit the depth of recursion
 - **-r**, **--reverse**: reverse the sort order
 - **-s**, **--sort=(field)**: field to sort by (see [Parameter values](#parameter-values))
-- **-t**: sort by modification time, newest first (GNU `ls` compatibility; shorthand for `--sort=age`). Followed by a time field, as in `-t modified` or `-t=accessed`, it is the short form of `--time` instead
+- **-t**: sort by modification time, newest first (`--sort=age`). With a [time field](#time-fields-and-paths), select the timestamp to display.
 - **--group-directories-first**: list directories before other files
 - **--group-directories-last**: list directories after other files
 - **--group-dotfiles-first**: list dotfiles before other files within each directory group
@@ -95,7 +95,7 @@ Available when running with `--long` (`-l`):
 - **-M**, **--mounts**: show mount details (Linux and macOS only)
 - **-S**, **--blocksize**: list the allocated size of each file, in bytes
 - **--blocks**: list the allocated size of each file, in blocks
-- **-t**, **--time=(field)**: timestamp field to use (`modified` [`mod`, `m`], `accessed` [`acc`], `changed` [`ch`], `created` [`cr`])
+- **-t**, **--time=(field)**: timestamp field to use (`modified` [`mod`, `m`], `accessed` [`acc`], `changed` [`ch`], `created` [`cr`]). See [time fields and paths](#time-fields-and-paths).
 - **-u**, **--accessed**: use the accessed timestamp field
 - **-U**, **--created**: use the created timestamp field
 - **--changed**: use the changed timestamp field
@@ -137,3 +137,12 @@ Available in every view:
 - **`--sort`**: `accessed`, `changed`, `created`, `extension`, `Extension`, `inode`, `lexicographic`, `Lexicographic`, `modified`, `name`, `Name`, `path`, `Path`, `size`, `block`, `type`, or `none`. Capitalised variants sort uppercase before lowercase. `modified` aliases: `date`, `time`, `mod`, `old`, `oldest` (reverse aliases: `age`, `new`, `newest`). `block` aliases: `blocks`, `blocksize`. `path` aliases: `relative-path`, `relpath`, `relative_path`. `lexicographic` (`lex`, `lg`) compares code point by code point—no natural digit ordering or locale collation—so `Lexicographic` matches `ls` under the `C` locale.
 - **`--time`**: `modified`, `changed`, `accessed`, or `created`.
 - **`--time-style`**: `default`, `iso`, `long-iso`, `full-iso`, `relative`, `relative-recent` (relative times for the last 7 days, default style before that; `relative-recent:DAYS` sets the window), or a custom `+<FORMAT>` using `strftime` specifiers.
+
+## Time fields and paths
+
+`lez -lt` lists the most recently modified entries first. With `-l` or `--long`, you can also pass a field after `-t`. For example, `lez -lt acc` and `lez -l -t acc` show access times unless an entry named `acc` exists.
+
+- To select a field regardless of file names, use `lez -lt=acc` or `lez -l --time acc`.
+- To list a path regardless of whether it exists, use `lez -lt -- acc` or `lez -lt ./acc`.
+
+An existing path wins for short aliases such as `acc` and for any field after grouped flags such as `-lt`. A full field name after a separate `-t` selects the field when another path is present. Both `lez -l -t accessed foo` and `lez -l foo -t accessed` show the access time of `foo`, even if `accessed` exists.

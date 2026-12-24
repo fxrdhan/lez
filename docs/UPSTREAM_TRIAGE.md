@@ -150,7 +150,7 @@ Triaged 2026-11-24, against v0.30.0 on macOS. A PR marked *Pending decision* add
 | [#589](https://github.com/eza-community/eza/issues/589) | `--warn-hidden` |
 | [#630](https://github.com/eza-community/eza/issues/630) | `--help` shows `--color-scale[=<FIELDS>...]` with its values |
 | [#653](https://github.com/eza-community/eza/issues/653) | timezone offsets track DST; verified Feb/Jun/Nov across `TZ` |
-| [#736](https://github.com/eza-community/eza/issues/736), [#980](https://github.com/eza-community/eza/issues/980), [#1573](https://github.com/eza-community/eza/issues/1573) | `-t` / `-lt` / `-lrt` match `/bin/ls` byte for byte (`normalize_short_time_arg`) |
+| [#736](https://github.com/eza-community/eza/issues/736), [#980](https://github.com/eza-community/eza/issues/980), [#1573](https://github.com/eza-community/eza/issues/1573) | Bare `-t` and `-lt` sort by modification time, newest first. `-lrt` reverses that order. See [time fields and paths](OPTIONS.md#time-fields-and-paths) for `-lt acc` ([lez#248](https://github.com/fxrdhan/lez/issues/248)). |
 | [#889](https://github.com/eza-community/eza/issues/889) | `--octal-permissions --no-permissions` |
 | [#921](https://github.com/eza-community/eza/issues/921) | `-d` with `--stdin` |
 | [#948](https://github.com/eza-community/eza/issues/948) | `--cachedir-ignore` |
