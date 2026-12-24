@@ -31,8 +31,8 @@ LAYOUT OPTIONS:
       --explain           list each entry with the rules behind its color and icon
 
 DISPLAY OPTIONS:
-  -F, --classify[=<WHEN>]          display type indicator by file names [possible values: always,
-                                   auto, never]
+  -F, --classify[=<WHEN>]          display file type indicators. An explicit value requires '='
+                                   (e.g. -F=always) [possible values: always, auto, never]
   -X, --dereference                dereference symbolic links when displaying information
       --absolute[=<absolute>]      display entries with their absolute path [possible values: on,
                                    off, follow]
@@ -113,7 +113,8 @@ LONG VIEW OPTIONS:
       --smart-group           only show group if it has a different name from owner (with --group)
   -n, --numeric               show user and group as their numeric IDs
       --owner-width <COLS>    cut user and group names to COLS columns, ending in an ellipsis
-  -t, --time <FIELD>          which timestamp field to show [possible values:
+  -t, --time <FIELD>          show a timestamp (-lt acc, or -lt=acc if acc is a path).
+                              Bare -t sorts by modification time, newest first. [possible values:
                                 mod|m|modified, acc|accessed, ch|changed, cr|created]
   -m, --modified              show the modified timestamp field (replace default field, combinable)
   -u, --accessed              show the accessed timestamp field (replace default field, combinable)

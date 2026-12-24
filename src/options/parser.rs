@@ -127,7 +127,7 @@ fn layout_options(command: clap::Command) -> clap::Command {
 fn display_options(command: clap::Command) -> clap::Command {
     command
         .next_help_heading("DISPLAY OPTIONS")
-        .arg(arg!(-F --classify [WHEN] "display type indicator by file names")
+        .arg(arg!(-F --classify [WHEN] "display file type indicators. An explicit value requires '=' (e.g. -F=always)")
             .num_args(0..=1)
             .require_equals(true)
             .value_parser(value_parser!(ShowWhen))
@@ -285,7 +285,7 @@ fn long_view_options(command: clap::Command) -> clap::Command {
         .arg(arg!(--"owner-width" <COLS> "cut user and group names to COLS columns, ending in an ellipsis")
             .value_parser(value_parser!(u16).range(1..)))
         .arg(arg!(-t --time <FIELD>)
-            .help(format!("which timestamp field to show {TIME_FIELDS_HELP}"))
+            .help(format!("show a timestamp (-lt acc, or -lt=acc if acc is a path).\nBare -t sorts by modification time, newest first. {TIME_FIELDS_HELP}"))
             .value_parser(value_parser!(TimeArgs))
             .hide_possible_values(true))
         .arg(arg!(-m --modified "show the modified timestamp field (replace default field, combinable)"))

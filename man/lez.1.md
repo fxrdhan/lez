@@ -96,7 +96,7 @@ When used without a value, defaults to '`on`'. Note: when providing an explicit 
 : Display file kind indicators next to file names.
 
 Valid settings are ‘`always`’, ‘`automatic`’ (or ‘`auto`’ for short), and ‘`never`’.
-When used without a value, defaults to ‘`automatic`’. Note: when providing an explicit value, an equals sign is required (`--classify=WHEN`).
+When used without a value, defaults to ‘`automatic`’. An explicit value requires an equals sign (`-F=always` or `--classify=always`). In `lez -F always`, `always` is a path.
 
 `automatic` or `auto` will display file kind indicators only when the standard output is connected to a real terminal; when it is redirected to a file or piped into another program, they are not used. Setting this option to ‘`always`’ causes `lez` to always display file kind indicators, while ‘`never`’ disables the use of file kind indicators.
 
@@ -278,7 +278,7 @@ The `modified` sort field has the aliases ‘`date`’, ‘`time`’, ‘`mod`�
 Sort fields starting with a capital letter will sort uppercase before lowercase: ‘A’ then ‘B’ then ‘a’ then ‘b’. Fields starting with a lowercase letter will mix them: ‘A’ then ‘a’ then ‘B’ then ‘b’.
 
 `-t`
-: Sort by modification time, newest first (GNU `ls` compatibility; shorthand for `--sort=age`). When passed with a field argument (e.g. `-t modified`), it selects the timestamp field to display instead.
+: Sort by modification time, newest first (`--sort=age`). With a field argument, select the timestamp to display as described under `--time`.
 
 `-I`, `--ignore-glob=GLOBS`
 : Glob patterns, pipe-separated, of files to ignore.
@@ -399,6 +399,10 @@ These options are available when running with `--long` (`-l`):
 : Which timestamp field to list.
 
 : Valid timestamp fields are ‘`modified`’ (aliases: ‘`mod`’, ‘`m`’), ‘`changed`’ (alias: ‘`ch`’), ‘`accessed`’ (alias: ‘`acc`’), and ‘`created`’ (alias: ‘`cr`’).
+
+With `-l` or `--long`, both `lez -lt acc` and `lez -l -t acc` show access times unless a path named `acc` exists. Use `lez -lt=acc` or `lez -l --time acc` to force the field, or `lez -lt -- acc` to force the path.
+
+An existing path takes precedence for short aliases and for any field after grouped flags such as `-lt`. A full field name after a separate `-t` selects the field when another path is present, as in `lez -l -t accessed foo` or `lez -l foo -t accessed`.
 
 `--time-style=STYLE`
 : How to format timestamps.
