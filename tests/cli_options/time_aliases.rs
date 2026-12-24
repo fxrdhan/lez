@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 fxrdhan
 // SPDX-License-Identifier: EUPL-1.2
 
-//! `-t` names the time field to show (`-t modified`, `-tmod`, `-t=m`,
-//! `--time=acc` ...), and on its own, as in GNU `ls`, sorts newest first;
-//! clustered with other short flags (`-ltr`, `-ta`) it is the sort. A word
-//! after it that is a file rather than a time field is listed.
+//! `-t` selects a timestamp in `-lt acc` and sorts newest first in `-lt`.
+//! Use different access and modification times so a successful listing
+//! with the wrong timestamp also fails the test.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -33,11 +32,15 @@ fn set_times(path: &std::path::Path, modified: SystemTime, accessed: SystemTime)
 }
 
 fn rows(dir: &TempTestDir, args: &[&str]) -> String {
+    dated_listing(dir, &[&["-l"][..], args].concat())
+}
+
+fn dated_listing(dir: &TempTestDir, args: &[&str]) -> String {
     success_stdout(
         lez_in(dir.path())
             .env("TZ", "UTC")
             .args([
-                "-l",
+                "--no-extended",
                 "--no-permissions",
                 "--no-filesize",
                 "--no-user",
@@ -45,6 +48,97 @@ fn rows(dir: &TempTestDir, args: &[&str]) -> String {
             ])
             .args(args),
     )
+}
+
+#[test]
+fn a_spaced_time_field_works_at_the_end_of_a_short_flag_group() {
+    let dir = TempTestDir::new("time_spaced");
+    let file = dir.create_file("foo", b"x");
+    set_times(&file, at(JAN_2020), at(JUN_2021));
+    for args in [
+        &["-lt", "acc"][..],
+        &["-lt", "accessed"],
+        &["-l", "-t", "acc"],
+        &["--long", "-t", "acc"],
+        &["-lat", "acc", "foo"],
+        &["-lFt", "acc", "foo"],
+        &["-t", "acc", "-l", "foo"],
+        &["-lt=acc"],
+        &["-ltacc"],
+        &["-l", "--time", "acc"],
+    ] {
+        assert_eq!(
+            dated_listing(&dir, args),
+            "2021-06-01 12:00 foo\n",
+            "{args:?}"
+        );
+    }
+
+    for field in ["m", "mod", "modified", "ch", "changed", "cr", "created"] {
+        assert_eq!(
+            dated_listing(&dir, &["-lt", field, "foo"]),
+            rows(&dir, &["--time", field, "foo"]),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn only_an_explicit_long_view_can_take_a_separate_alias() {
+    let dir = TempTestDir::new("time_layout");
+    dir.create_file("-l", b"x");
+    for args in [
+        &["-t", "acc"][..],
+        &["-1t", "acc"],
+        &["-lt", "acc", "-1"],
+        &["-slex", "-t", "acc"],
+        &["-t", "acc", "--", "-l"],
+        &["-lt", "--", "acc"],
+    ] {
+        let out = lez_in(dir.path()).args(args).output().expect("run lez");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("\"acc\""),
+            "{args:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_named_like_an_alias_is_still_a_path() {
+    let dir = TempTestDir::new("time_link");
+    dir.create_file("other", b"x");
+    std::os::unix::fs::symlink("missing", dir.path().join("acc")).expect("create symlink");
+    assert_eq!(
+        dated_listing(&dir, &["-lt", "acc", "--no-time", "--no-symlink-targets"]),
+        "acc\n"
+    );
+}
+
+#[test]
+fn an_existing_alias_is_a_path_even_in_a_list_of_paths() {
+    let dir = TempTestDir::new("time_alias_paths");
+    let file = dir.create_file("foo", b"x");
+    set_times(&file, at(JAN_2020), at(JUN_2021));
+    for name in ["acc", "mod", "m", "ch", "cr"] {
+        let alias = dir.create_file(name, b"x");
+        set_times(&alias, at(JUN_2021), at(JAN_2020));
+        let first = format!("2021-06-01 12:00 {name}\n");
+        assert_eq!(dated_listing(&dir, &["-lt", name]), first);
+        let both = format!("{first}2020-01-01 12:00 foo\n");
+        for args in [
+            &["-lt", name, "foo"][..],
+            &["-lt", "foo", name],
+            &["-l", "-t", name, "foo"],
+            &["-l", "foo", "-t", name],
+        ] {
+            assert_eq!(dated_listing(&dir, args), both, "{args:?}");
+        }
+    }
+    for args in [&["-lt=acc", "foo"][..], &["-l", "--time", "acc", "foo"]] {
+        assert_eq!(dated_listing(&dir, args), "2021-06-01 12:00 foo\n");
+    }
 }
 
 #[test]
@@ -79,8 +173,8 @@ fn every_spelling_of_a_time_field_shows_it() {
     }
 }
 
-/// A file named like a time field is a file when it is the only word
-/// after `-t`; in the long view the word is the field.
+/// With another path, a full name after standalone `-t` selects a field.
+/// This must work on either side of the path.
 #[test]
 fn a_file_named_like_a_time_field() {
     let dir = TempTestDir::new("time_named");
@@ -98,6 +192,25 @@ fn a_file_named_like_a_time_field() {
         "2020-01-01 12:00 other_file.txt\n"
     );
     assert_eq!(run(&["-t", "modified"]), "modified\n");
+    let accessed = dir.create_file("accessed", b"x");
+    set_times(&accessed, at(JUN_2021), at(JAN_2020));
+    for args in [
+        ["-t", "accessed", "other_file.txt"],
+        ["other_file.txt", "-t", "accessed"],
+    ] {
+        assert_eq!(rows(&dir, &args), "2021-06-01 12:00 other_file.txt\n");
+    }
+    // Option values on either side are not additional paths.
+    for args in [
+        ["-s", "name", "-t", "accessed"],
+        ["-t", "accessed", "--sort", "name"],
+    ] {
+        assert_eq!(rows(&dir, &args), "2021-06-01 12:00 accessed\n");
+    }
+    assert_eq!(
+        dated_listing(&dir, &["-lt", "accessed", "other_file.txt"]),
+        "2021-06-01 12:00 accessed\n2020-01-01 12:00 other_file.txt\n"
+    );
 
     let mod_dir = TempTestDir::new("time_named_dir");
     mod_dir.create_dir("modified");

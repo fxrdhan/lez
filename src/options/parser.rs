@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: 2023-2024 Christina Sørensen, eza contributors
 // SPDX-FileCopyrightText: 2014 Benjamin Sago
 // SPDX-License-Identifier: MIT
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use clap::{
@@ -548,114 +548,130 @@ impl ValueEnum for Absolute {
     }
 }
 
+// A flag like `-F[=WHEN]` leaves both the next word and the next flag in
+// a group such as `-lFt` alone.
+fn takes_separate_value(arg: &clap::Arg) -> bool {
+    arg.get_action().takes_values() && !arg.is_require_equals_set()
+}
+
+fn long_takes_separate_value(command: &clap::Command, name: &str) -> bool {
+    !name.contains('=')
+        && command.get_arguments().any(|arg| {
+            takes_separate_value(arg)
+                && (arg.get_long() == Some(name)
+                    || arg
+                        .get_all_aliases()
+                        .is_some_and(|aliases| aliases.contains(&name)))
+        })
+}
+
 fn is_value_free_short(command: &clap::Command, short: char) -> bool {
     command
         .get_arguments()
         .find(|arg| arg.get_short() == Some(short))
-        .is_some_and(|arg| !arg.get_action().takes_values())
+        .is_some_and(|arg| !takes_separate_value(arg))
 }
 
-fn is_time_value(value: &OsString) -> bool {
-    value
-        .to_str()
-        .is_some_and(|value| TimeArgs::from_str(value, false).is_ok())
+fn is_time_value(value: &str) -> bool {
+    TimeArgs::from_str(value, false).is_ok()
 }
 
-fn is_canonical_time_value(value: &OsString) -> bool {
-    value
-        .to_str()
-        .is_some_and(|s| matches!(s, "modified" | "accessed" | "changed" | "created"))
+#[derive(Default)]
+struct TimeContext {
+    // No explicit layout, -l, or -1. The last of -l and -1 wins.
+    long: Option<bool>,
+    has_path: bool,
 }
 
-fn has_following_positional(rest: &[OsString], command: &clap::Command) -> bool {
-    let mut j = 0;
-    while j < rest.len() {
-        let s = rest[j].to_string_lossy();
-        if s == "--" {
-            return j + 1 < rest.len();
-        }
-        if let Some(long_part) = s.strip_prefix("--") {
-            if !long_part.contains('=')
-                && let Some(arg) = command.get_arguments().find(|a| {
-                    a.get_long() == Some(long_part)
-                        || a.get_all_aliases()
-                            .is_some_and(|al| al.contains(&long_part))
-                })
-                && arg.get_action().takes_values()
-                && !arg.is_require_equals_set()
-            {
-                j += 1;
+impl TimeContext {
+    // Only needed for a separate word that could be a timestamp. Look on
+    // both sides of -t, skipping option values and the program name.
+    fn from_args(args: &[OsString], command: &clap::Command) -> Self {
+        let mut context = Self::default();
+        let mut words = args
+            .iter()
+            .skip(usize::from(!command.is_no_binary_name_set()))
+            .peekable();
+        while let Some(word) = words.next() {
+            let s = word.to_string_lossy();
+            if s == "--" {
+                context.has_path |= words.next().is_some();
+                break;
             }
-        } else if s.starts_with('-') && s.len() > 1 {
-            let shorts = &s[1..];
-            if !shorts.contains('=') {
+            if let Some(long) = s.strip_prefix("--") {
+                match long {
+                    "long" => context.long = Some(true),
+                    "oneline" => context.long = Some(false),
+                    _ if long_takes_separate_value(command, long) => {
+                        words.next();
+                    }
+                    _ => {}
+                }
+            } else if let Some(shorts) = s.strip_prefix('-').filter(|v| !v.is_empty()) {
                 let mut chars = shorts.chars();
                 while let Some(c) = chars.next() {
-                    if let Some(arg) = command.get_arguments().find(|a| a.get_short() == Some(c))
-                        && arg.get_action().takes_values()
-                        && !arg.is_require_equals_set()
-                    {
-                        if chars.next().is_none() {
-                            j += 1;
+                    match c {
+                        'l' => context.long = Some(true),
+                        '1' => context.long = Some(false),
+                        't' => {
+                            let rest = chars.as_str();
+                            if rest.is_empty() {
+                                words.next_if(|v| v.to_str().is_some_and(is_time_value));
+                            } else if rest.starts_with('=') || is_time_value(rest) {
+                                break;
+                            }
                         }
-                        break;
+                        _ if !is_value_free_short(command, c) => {
+                            if chars.as_str().is_empty() {
+                                words.next();
+                            }
+                            break;
+                        }
+                        _ => {}
                     }
                 }
+            } else {
+                context.has_path = true;
             }
-        } else {
-            return true;
         }
-        j += 1;
+        context
     }
-    false
+
+    fn selects_field(&self, word: &str, standalone: bool) -> bool {
+        // Preserve `-t accessed FILE` and `FILE -t accessed` even if there
+        // is also an entry named `accessed`. Short aliases and grouped -t
+        // must never take an existing path out of a multi-file listing.
+        let full_field =
+            standalone && matches!(word, "modified" | "accessed" | "changed" | "created");
+        match self.long {
+            Some(false) => return false,
+            None if !full_field => return false,
+            Some(true) if full_field && self.has_path => return true,
+            _ => {}
+        }
+
+        // A dangling link is a path too. Leave errors other than a missing
+        // entry to the normal file handling code.
+        std::fs::symlink_metadata(word).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    }
 }
 
-fn normalize_short_time_arg(
-    arg: &OsString,
-    next: Option<&OsString>,
-    command: &clap::Command,
-    has_non_long_view: bool,
-    has_following_pos: bool,
-) -> Option<Vec<OsString>> {
-    let arg_str = arg.to_str()?;
-    if !arg_str.starts_with('-') || arg_str.starts_with("--") || arg_str == "-" {
+/// Split a possible sort flag from its neighbours. Attached time values
+/// (`-ltacc`, `-t=acc`) and values of other flags (`-stime`) belong to clap.
+fn short_time_group<'a>(arg: &'a OsStr, command: &clap::Command) -> Option<(&'a str, &'a str)> {
+    let shorts = arg.to_str()?.strip_prefix('-')?;
+    let (before, after) = shorts.split_once('t')?;
+    if shorts.starts_with('-') || !before.chars().all(|c| is_value_free_short(command, c)) {
         return None;
     }
-
-    let (before_t, after_t) = arg_str[1..].split_once('t')?;
-
-    if !before_t.chars().all(|c| is_value_free_short(command, c)) {
+    if !after.is_empty()
+        && (after.starts_with('=')
+            || is_time_value(after)
+            || !after.chars().all(|c| is_value_free_short(command, c)))
+    {
         return None;
     }
-
-    if after_t.is_empty() {
-        if !has_non_long_view
-            && before_t.is_empty()
-            && let Some(next) = next
-            && is_canonical_time_value(next)
-            && (has_following_pos || std::fs::symlink_metadata(next).is_err())
-        {
-            return None;
-        }
-        let mut res = Vec::new();
-        if !before_t.is_empty() {
-            res.push(OsString::from(format!("-{before_t}")));
-        }
-        res.push(OsString::from("--sort=age"));
-        Some(res)
-    } else if after_t.starts_with('=') || is_time_value(&OsString::from(after_t)) {
-        None
-    } else if after_t.chars().all(|c| is_value_free_short(command, c)) {
-        let mut res = Vec::new();
-        if !before_t.is_empty() {
-            res.push(OsString::from(format!("-{before_t}")));
-        }
-        res.push(OsString::from("--sort=age"));
-        res.push(OsString::from(format!("-{after_t}")));
-        Some(res)
-    } else {
-        None
-    }
+    Some((before, after))
 }
 
 pub fn normalize_args<I, T>(itr: I, command: &clap::Command) -> Vec<OsString>
@@ -664,51 +680,35 @@ where
     T: Into<OsString>,
 {
     let args: Vec<OsString> = itr.into_iter().map(Into::into).collect();
-    let has_long = args.iter().any(|a| {
-        let s = a.to_string_lossy();
-        if s == "--long" {
-            true
-        } else if s.starts_with('-') && !s.starts_with("--") {
-            s[1..].contains('l')
-        } else {
-            false
-        }
-    });
-    let has_non_long_view = args.iter().any(|a| {
-        let s = a.to_string_lossy();
-        if s == "--oneline" {
-            true
-        } else if s.starts_with('-') && !s.starts_with("--") {
-            s[1..].contains('1')
-        } else {
-            false
-        }
-    }) && !has_long;
-
+    let context = std::cell::LazyCell::new(|| TimeContext::from_args(&args, command));
     let mut normalized = Vec::with_capacity(args.len());
-    let mut i = 0;
-
-    while i < args.len() {
-        let arg = &args[i];
+    for (i, arg) in args.iter().enumerate() {
         if arg == "--" {
             normalized.extend_from_slice(&args[i..]);
             break;
         }
 
-        let next = args.get(i + 1);
-        let has_following_pos = args
-            .get(i + 2..)
-            .is_some_and(|rest| has_following_positional(rest, command));
-        if let Some(mut expanded) =
-            normalize_short_time_arg(arg, next, command, has_non_long_view, has_following_pos)
-        {
-            normalized.append(&mut expanded);
+        if let Some((before, after)) = short_time_group(arg, command) {
+            if after.is_empty()
+                && let Some(word) = args.get(i + 1).and_then(|v| v.to_str())
+                && is_time_value(word)
+                && context.selects_field(word, before.is_empty())
+            {
+                normalized.push(arg.clone());
+                continue;
+            }
+
+            if !before.is_empty() {
+                normalized.push(OsString::from(format!("-{before}")));
+            }
+            normalized.push(OsString::from("--sort=age"));
+            if !after.is_empty() {
+                normalized.push(OsString::from(format!("-{after}")));
+            }
         } else {
             normalized.push(arg.clone());
         }
-        i += 1;
     }
-
     normalized
 }
 
