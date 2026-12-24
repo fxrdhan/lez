@@ -28,7 +28,7 @@ impl Options {
         is_a_tty: bool,
         config: &FileConfig,
     ) -> Result<Self, OptionsError> {
-        let classify = Classify::deduce(matches);
+        let classify = Classify::deduce(matches, config);
         let show_icons = ShowIcons::deduce(matches, vars, config)?;
 
         let quote_style = QuoteStyle::deduce(matches, vars, config);
@@ -165,12 +165,25 @@ fn deduce_empty_dir_probe<V: Vars>(
 }
 
 impl Classify {
-    fn deduce(matches: &ArgMatches) -> Self {
-        match matches.get_one("classify") {
-            Some(ShowWhen::Auto) => Self::AutomaticAddFileIndicators,
-            Some(ShowWhen::Always) => Self::AddFileIndicators,
-            None | Some(ShowWhen::Never) => Self::JustFilenames,
+    fn deduce(matches: &ArgMatches, config: &FileConfig) -> Self {
+        if let Some(when) = matches.get_one::<ShowWhen>("classify") {
+            return match when {
+                ShowWhen::Auto => Self::AutomaticAddFileIndicators,
+                ShowWhen::Always => Self::AddFileIndicators,
+                ShowWhen::Never => Self::JustFilenames,
+            };
         }
+
+        if let Some(ref s) = config.display.classify {
+            match s.trim().to_ascii_lowercase().as_str() {
+                "always" => return Self::AddFileIndicators,
+                "auto" | "automatic" => return Self::AutomaticAddFileIndicators,
+                "never" => return Self::JustFilenames,
+                _ => {}
+            }
+        }
+
+        Self::JustFilenames
     }
 }
 
@@ -352,11 +365,11 @@ mod tests {
     #[test]
     fn deduce_classify_file_indicators() {
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["--classify"])),
+            Classify::deduce(&mock_cli(vec!["--classify"]), &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["-F"])),
+            Classify::deduce(&mock_cli(vec!["-F"]), &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
     }
@@ -364,7 +377,7 @@ mod tests {
     #[test]
     fn deduce_classify_just_filenames() {
         assert_eq!(
-            Classify::deduce(&mock_cli(vec![""])),
+            Classify::deduce(&mock_cli(vec![""]), &FileConfig::default()),
             Classify::JustFilenames
         );
     }
@@ -372,32 +385,78 @@ mod tests {
     #[test]
     fn deduce_classify_explicit_values() {
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["--classify=always"])),
+            Classify::deduce(&mock_cli(vec!["--classify=always"]), &FileConfig::default()),
             Classify::AddFileIndicators
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["-F=always"])),
+            Classify::deduce(&mock_cli(vec!["-F=always"]), &FileConfig::default()),
             Classify::AddFileIndicators
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["--classify=never"])),
+            Classify::deduce(&mock_cli(vec!["--classify=never"]), &FileConfig::default()),
             Classify::JustFilenames
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["-F=never"])),
+            Classify::deduce(&mock_cli(vec!["-F=never"]), &FileConfig::default()),
             Classify::JustFilenames
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["--classify=auto"])),
+            Classify::deduce(&mock_cli(vec!["--classify=auto"]), &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["-F=auto"])),
+            Classify::deduce(&mock_cli(vec!["-F=auto"]), &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         assert_eq!(
-            Classify::deduce(&mock_cli(vec!["--classify=automatic"])),
+            Classify::deduce(
+                &mock_cli(vec!["--classify=automatic"]),
+                &FileConfig::default()
+            ),
             Classify::AutomaticAddFileIndicators
+        );
+    }
+
+    #[test]
+    fn deduce_classify_config_and_cli_override() {
+        let mut config = FileConfig::default();
+
+        for (raw, expected) in [
+            ("always", Classify::AddFileIndicators),
+            ("ALWAYS", Classify::AddFileIndicators),
+            ("auto", Classify::AutomaticAddFileIndicators),
+            ("automatic", Classify::AutomaticAddFileIndicators),
+            (" Auto ", Classify::AutomaticAddFileIndicators),
+            ("never", Classify::JustFilenames),
+            ("invalid", Classify::JustFilenames),
+        ] {
+            config.display.classify = Some(raw.to_string());
+            assert_eq!(
+                Classify::deduce(&mock_cli(vec![""]), &config),
+                expected,
+                "config classify = {raw:?}"
+            );
+        }
+
+        // CLI always wins over config.
+        config.display.classify = Some("always".to_string());
+        assert_eq!(
+            Classify::deduce(&mock_cli(vec!["--classify=never"]), &config),
+            Classify::JustFilenames
+        );
+        assert_eq!(
+            Classify::deduce(&mock_cli(vec!["-F=never"]), &config),
+            Classify::JustFilenames
+        );
+        assert_eq!(
+            Classify::deduce(&mock_cli(vec!["-F"]), &config),
+            Classify::AutomaticAddFileIndicators
+        );
+
+        config.display.classify = Some("never".to_string());
+        assert_eq!(
+            Classify::deduce(&mock_cli(vec!["--classify=always"]), &config),
+            Classify::AddFileIndicators
         );
     }
 
@@ -405,7 +464,7 @@ mod tests {
     fn deduce_classify_does_not_consume_positional_paths() {
         let matches_short = mock_cli(vec!["-F", "path1", "path2"]);
         assert_eq!(
-            Classify::deduce(&matches_short),
+            Classify::deduce(&matches_short, &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         let files_short: Vec<&str> = matches_short
@@ -417,7 +476,7 @@ mod tests {
 
         let matches_long = mock_cli(vec!["--classify", "path1", "path2"]);
         assert_eq!(
-            Classify::deduce(&matches_long),
+            Classify::deduce(&matches_long, &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         let files_long: Vec<&str> = matches_long
@@ -432,7 +491,7 @@ mod tests {
     fn deduce_classify_does_not_consume_keyword_named_files() {
         let matches = mock_cli(vec!["-F", "auto", "never", "always"]);
         assert_eq!(
-            Classify::deduce(&matches),
+            Classify::deduce(&matches, &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         let files: Vec<&str> = matches
@@ -446,7 +505,10 @@ mod tests {
     #[test]
     fn deduce_classify_explicit_value_with_paths() {
         let matches = mock_cli(vec!["--classify=always", "file.txt"]);
-        assert_eq!(Classify::deduce(&matches), Classify::AddFileIndicators);
+        assert_eq!(
+            Classify::deduce(&matches, &FileConfig::default()),
+            Classify::AddFileIndicators
+        );
         let files: Vec<&str> = matches
             .get_many::<OsString>("FILE")
             .unwrap()
@@ -455,7 +517,10 @@ mod tests {
         assert_eq!(files, vec!["file.txt"]);
 
         let matches_short = mock_cli(vec!["-F=never", "file.txt"]);
-        assert_eq!(Classify::deduce(&matches_short), Classify::JustFilenames);
+        assert_eq!(
+            Classify::deduce(&matches_short, &FileConfig::default()),
+            Classify::JustFilenames
+        );
         let files_short: Vec<&str> = matches_short
             .get_many::<OsString>("FILE")
             .unwrap()
@@ -468,7 +533,7 @@ mod tests {
     fn deduce_classify_clustering_with_short_flags() {
         let matches = mock_cli(vec!["-Fa", "path1"]);
         assert_eq!(
-            Classify::deduce(&matches),
+            Classify::deduce(&matches, &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         assert_eq!(matches.get_count("all"), 1);
@@ -481,7 +546,7 @@ mod tests {
 
         let matches_long = mock_cli(vec!["-lF", "path1"]);
         assert_eq!(
-            Classify::deduce(&matches_long),
+            Classify::deduce(&matches_long, &FileConfig::default()),
             Classify::AutomaticAddFileIndicators
         );
         assert!(matches_long.get_flag("long"));

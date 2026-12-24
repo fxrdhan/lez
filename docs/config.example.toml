@@ -87,6 +87,9 @@
 # Cut user and group names wider than this many columns (0 leaves them whole)
 # owner_width = 12
 
+# Display type indicator by file names: "never", "auto", or "always"
+# classify = "never"
+
 # Absolute path mode: "off", "on", or "follow"
 # absolute = "off"
 
