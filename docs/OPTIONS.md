@@ -84,7 +84,7 @@ Available when running with `--long` (`-l`):
 - **--size-digits=(NUM)**, **--digits=(NUM)**: number of digits to display for file sizes, counting the decimal point (`1..=8`, default: `3`, as in `2.3M`; also `LEZ_SIZE_DIGITS`)
 - **--percent-digits=(NUM)**, **--precision-percent=(NUM)**: number of decimal digits for code shares in `--code` and `--loc` (`0..=8`, default: `1`; also `LEZ_PERCENT_DIGITS`)
 - **-g**, **--group**: list each file's group
-- **--smart-group**: only show group if it differs from the owner (automatically enables the group column)
+- **--smart-group**: only show group if it differs from the owner (modifies `--group`; does not enable the group column on its own)
 - **-n**, **--numeric**: show user and group as numeric IDs
 - **--owner-width=(COLS)**: truncate user and group names wider than `COLS` columns with an ellipsis (`firstname.lastname` becomes `firstna…` under `--owner-width=8`); numeric IDs and `--json` stay whole
 - **-h**, **--header**: add a header row to each column

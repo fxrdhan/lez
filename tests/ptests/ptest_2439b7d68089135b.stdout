@@ -110,7 +110,7 @@ LONG VIEW OPTIONS:
   -S, --blocksize             list size of allocated file system blocks in bytes
       --blocks                list number of allocated file system blocks
   -g, --group                 list each file's group
-      --smart-group           only show group if it has a different name from owner
+      --smart-group           only show group if it has a different name from owner (with --group)
   -n, --numeric               show user and group as their numeric IDs
       --owner-width <COLS>    cut user and group names to COLS columns, ending in an ellipsis
   -t, --time <FIELD>          which timestamp field to show [possible values:

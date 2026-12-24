@@ -130,6 +130,8 @@ Don't poll. This applies to builds, test runs, background processes and CI.
 
 If the flag uses `require_equals`, also make sure every shell completes after `=` rather than after a space, and add it to `powertest.yaml` as a bare key without `values:` (for example `--color=always`).
 
+An option that customizes how another option behaves (such as `--smart-group` for `--group`, `--git-glyphs` for `--git`, `--color-scale-mode` for `--color-scale`, or `--probe-empty-dirs` for `--icons`) must not implicitly enable its parent feature, so users can set it passively in shell aliases or configuration files.
+
 ### An environment variable
 
 1. Declare it in `src/options/vars.rs`.

@@ -101,7 +101,7 @@ export extern "eza" [
     --context(-Z)              # List each file's security context
     --flags(-O)                # List file flags (Linux, macOS, BSD, and Windows)
     --tags(-e)                 # List each file's color tags stored in extended attributes
-    --smart-group              # Only show group if it has a different name from owner
+    --smart-group              # Only show group if it has a different name from owner (with --group)
     --owner-width: int         # Cut user and group names wider than COLS columns
     --stdin                    # When piping to eza. Read file paths from stdin
     --stdin0                   # Like --stdin, but paths are separated by NUL
