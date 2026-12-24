@@ -327,12 +327,17 @@ impl<'a> Render<'a> {
     }
 
     /// The root path(s) to recurse when computing the `--loc` percentage
-    /// denominator: the directory being listed, or the explicit files given.
+    /// denominator: the directory being listed, or the explicit files given
+    /// (excluding un-dereferenced symlinks, which contribute no LOC row).
     fn loc_roots(&self) -> Vec<PathBuf> {
         if let Some(dir) = self.dir {
             vec![dir.path.clone()]
         } else {
-            self.files.iter().map(|f| f.path.clone()).collect()
+            self.files
+                .iter()
+                .filter(|f| !f.is_link() || f.deref_links)
+                .map(|f| f.path.clone())
+                .collect()
         }
     }
 

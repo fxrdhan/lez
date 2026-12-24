@@ -758,6 +758,140 @@ where
     count_jobs(jobs)
 }
 
+/// Immutable policy for one recursive LOC collection pass.
+struct CollectCtx<'a, F> {
+    is_ignored: &'a F,
+    show_hidden: bool,
+    filter: Option<&'a dyn PathFilter>,
+    deref_links: bool,
+}
+
+impl<F: Fn(&Path) -> bool> CollectCtx<'_, F> {
+    fn collect_entry(
+        &self,
+        path: &Path,
+        canon_dir: Option<&Path>,
+        file_type: std::fs::FileType,
+        jobs: &mut Vec<(PathBuf, &'static Language)>,
+    ) {
+        if let Some(f) = self.filter {
+            let name_str = path
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default();
+            if f.is_ignored_path(path, &name_str) {
+                return;
+            }
+            if f.only_dirs() && !file_type.is_dir() {
+                return;
+            }
+            if !file_type.is_dir() && !f.is_included_file(path, &name_str) {
+                return;
+            }
+        }
+
+        if file_type.is_symlink() {
+            if self.deref_links
+                && self.filter.is_none_or(|f| !f.no_symlinks())
+                && let Ok(meta) = std::fs::metadata(path)
+                && meta.is_file()
+            {
+                if let Some(f) = self.filter
+                    && f.has_since_filter()
+                    && !f.matches_since_metadata(&meta)
+                {
+                    return;
+                }
+                // A followed link is in the language of what it leads to, as in
+                // the long view; its own name counts only when the target's
+                // says nothing.
+                if let Some(lang) = std::fs::canonicalize(path)
+                    .ok()
+                    .as_deref()
+                    .and_then(language_for_path)
+                    .or_else(|| language_for_path(path))
+                {
+                    jobs.push((path.to_path_buf(), lang));
+                }
+            }
+            return;
+        }
+
+        if file_type.is_file() {
+            if let Some(f) = self.filter
+                && f.has_since_filter()
+            {
+                let Ok(meta) = std::fs::metadata(path) else {
+                    return;
+                };
+                if !f.matches_since_metadata(&meta) {
+                    return;
+                }
+            }
+            if let Some(lang) = language_for_path(path) {
+                jobs.push((path.to_path_buf(), lang));
+            }
+            return;
+        }
+
+        if file_type.is_dir() {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_bytes = name.as_encoded_bytes();
+
+                // A repository's own directory is never source, and it holds
+                // thousands of files, so it stays out even when hidden entries
+                // are wanted.
+                if name_bytes == b".git" {
+                    continue;
+                }
+
+                // Hidden entries are skipped unless the listing asked for them.
+                // Whoever passed `--all` wants the dot-prefixed source counted
+                // too — and for `--loc` percentages it is not optional: the
+                // denominator has to cover the same files as the numerator, or a
+                // hidden file reports more than 100% of the tree.
+                if !self.show_hidden && name_bytes.first() == Some(&b'.') {
+                    continue;
+                }
+
+                let child = entry.path();
+                // Resolve symlinks in parent directories once at directory
+                // entry while keeping the leaf entry's own name (matching
+                // `git::reorient`), without extra per-entry `canonicalize`
+                // syscalls.
+                let child_canon = canon_dir.map(|dir| dir.join(&name));
+                if (self.is_ignored)(child_canon.as_deref().unwrap_or(&child)) {
+                    continue;
+                }
+
+                let name_str = name.to_string_lossy();
+                if let Some(f) = self.filter
+                    && f.is_ignored_path(&child, &name_str)
+                {
+                    continue;
+                }
+
+                let Ok(child_ft) = entry.file_type() else {
+                    continue;
+                };
+
+                if child_ft.is_dir() && self.filter.is_some_and(|f| f.is_ignored_dir(&child)) {
+                    continue;
+                }
+
+                // `DirEntry::file_type` does not follow symlinks, so when
+                // `child_ft.is_dir()` is true, `child_canon` is already the
+                // subdirectory's canonical path.
+                self.collect_entry(&child, child_canon.as_deref(), child_ft, jobs);
+            }
+        }
+    }
+}
+
 /// Walk one path, gathering `(file, language)` jobs for every recognised
 /// source file beneath it.
 fn collect_jobs<F>(
@@ -773,147 +907,16 @@ fn collect_jobs<F>(
     let Ok(meta) = std::fs::metadata(path) else {
         return;
     };
-    collect_entry(
-        path,
-        meta.file_type(),
+    if is_ignored(path) {
+        return;
+    }
+    let ctx = CollectCtx {
         is_ignored,
         show_hidden,
         filter,
         deref_links,
-        jobs,
-    );
-}
-
-fn collect_entry<F>(
-    path: &Path,
-    file_type: std::fs::FileType,
-    is_ignored: &F,
-    show_hidden: bool,
-    filter: Option<&dyn PathFilter>,
-    deref_links: bool,
-    jobs: &mut Vec<(PathBuf, &'static Language)>,
-) where
-    F: Fn(&Path) -> bool,
-{
-    if is_ignored(path) {
-        return;
-    }
-
-    if let Some(f) = filter {
-        let name_str = path
-            .file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_default();
-        if f.is_ignored_path(path, &name_str) {
-            return;
-        }
-        if f.only_dirs() && !file_type.is_dir() {
-            return;
-        }
-        if !file_type.is_dir() && !f.is_included_file(path, &name_str) {
-            return;
-        }
-    }
-
-    if file_type.is_symlink() {
-        if deref_links
-            && filter.is_none_or(|f| !f.no_symlinks())
-            && let Ok(meta) = std::fs::metadata(path)
-            && meta.is_file()
-        {
-            if let Some(f) = filter
-                && f.has_since_filter()
-                && !f.matches_since_metadata(&meta)
-            {
-                return;
-            }
-            // A followed link is in the language of what it leads to, as in
-            // the long view; its own name counts only when the target's
-            // says nothing.
-            if let Some(lang) = std::fs::canonicalize(path)
-                .ok()
-                .as_deref()
-                .and_then(language_for_path)
-                .or_else(|| language_for_path(path))
-            {
-                jobs.push((path.to_path_buf(), lang));
-            }
-        }
-        return;
-    }
-
-    if file_type.is_file() {
-        if let Some(f) = filter
-            && f.has_since_filter()
-        {
-            let Ok(meta) = std::fs::metadata(path) else {
-                return;
-            };
-            if !f.matches_since_metadata(&meta) {
-                return;
-            }
-        }
-        if let Some(lang) = language_for_path(path) {
-            jobs.push((path.to_path_buf(), lang));
-        }
-        return;
-    }
-
-    if file_type.is_dir() {
-        let Ok(entries) = std::fs::read_dir(path) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_bytes = name.as_encoded_bytes();
-
-            // A repository's own directory is never source, and it holds
-            // thousands of files, so it stays out even when hidden entries
-            // are wanted.
-            if name_bytes == b".git" {
-                continue;
-            }
-
-            // Hidden entries are skipped unless the listing asked for them.
-            // Whoever passed `--all` wants the dot-prefixed source counted
-            // too — and for `--loc` percentages it is not optional: the
-            // denominator has to cover the same files as the numerator, or a
-            // hidden file reports more than 100% of the tree.
-            if !show_hidden && name_bytes.first() == Some(&b'.') {
-                continue;
-            }
-
-            let child = entry.path();
-            if is_ignored(&child) {
-                continue;
-            }
-
-            let name_str = name.to_string_lossy();
-            if let Some(f) = filter
-                && f.is_ignored_path(&child, &name_str)
-            {
-                continue;
-            }
-
-            let Ok(child_ft) = entry.file_type() else {
-                continue;
-            };
-
-            if child_ft.is_dir() && filter.is_some_and(|f| f.is_ignored_dir(&child)) {
-                continue;
-            }
-
-            collect_entry(
-                &child,
-                child_ft,
-                is_ignored,
-                show_hidden,
-                filter,
-                deref_links,
-                jobs,
-            );
-        }
-    }
+    };
+    ctx.collect_entry(path, None, meta.file_type(), jobs);
 }
 
 /// Count the given `roots`, respecting a repository’s `.gitignore` if the
@@ -937,72 +940,104 @@ pub fn count_roots_filtered(
     #[cfg(not(feature = "git"))]
     let _ = no_git;
     let mut jobs: Vec<(PathBuf, &'static Language)> = Vec::new();
-    #[cfg(feature = "git")]
-    let cwd = std::env::current_dir()
-        .ok()
-        .and_then(|c| std::fs::canonicalize(c).ok());
+    let never_ignored = |_: &Path| false;
 
     for root in roots {
-        #[cfg(feature = "git")]
-        {
-            if !no_git && let Ok(repo) = git2::Repository::discover(root) {
-                let workdir = repo.workdir().map(Path::to_path_buf);
-                let canon_wd = workdir
-                    .as_deref()
-                    .and_then(|w| std::fs::canonicalize(w).ok());
-                if workdir.is_some() || canon_wd.is_some() {
-                    let rel_prefix = if let Some(ref c) = cwd {
-                        canon_wd
-                            .as_ref()
-                            .and_then(|wd| c.strip_prefix(wd).ok().map(|p| p.to_path_buf()))
-                    } else {
-                        None
-                    };
-                    let is_ignored = |p: &Path| {
-                        if let Some(ref wd) = workdir
-                            && let Ok(rel) = p.strip_prefix(wd)
-                        {
-                            return repo.is_path_ignored(rel).unwrap_or(false);
-                        }
-                        if let Some(ref cwd_wd) = canon_wd {
-                            if let Ok(rel) = p.strip_prefix(cwd_wd) {
-                                return repo.is_path_ignored(rel).unwrap_or(false);
-                            }
-                            if let Ok(canon) = std::fs::canonicalize(p)
-                                && let Ok(rel) = canon.strip_prefix(cwd_wd)
-                            {
-                                return repo.is_path_ignored(rel).unwrap_or(false);
-                            }
-                        }
-                        if let Some(ref prefix) = rel_prefix
-                            && p.is_relative()
-                        {
-                            let clean = p.strip_prefix(".").unwrap_or(p);
-                            let target = prefix.join(clean);
-                            return repo.is_path_ignored(&target).unwrap_or(false);
-                        }
-                        false
-                    };
-                    collect_jobs(
-                        root,
-                        &is_ignored,
-                        show_hidden,
-                        filter,
-                        deref_links,
-                        &mut jobs,
-                    );
+        let Ok(sym_meta) = std::fs::symlink_metadata(root) else {
+            continue;
+        };
+        let sym_ft = sym_meta.file_type();
+        let is_link = sym_ft.is_symlink();
+        let Ok(meta) = (if is_link {
+            std::fs::metadata(root)
+        } else {
+            Ok(sym_meta)
+        }) else {
+            continue;
+        };
+        // Explicit non-directory arguments are always listed even under
+        // `--git-ignore`, so count them directly without discovering a Git
+        // repository or opening its index for each argument.
+        if !meta.is_dir() {
+            if is_link {
+                // Respect `--no-symlinks` on explicit file symlinks too, and
+                // classify them via `collect_entry`'s symlink branch so target
+                // language lookup matches `file_loc`.
+                if filter.is_some_and(|f| f.no_symlinks()) {
                     continue;
                 }
+                let ctx = CollectCtx {
+                    is_ignored: &never_ignored,
+                    show_hidden,
+                    filter,
+                    deref_links: true,
+                };
+                ctx.collect_entry(root, None, sym_ft, &mut jobs);
+            } else {
+                let ctx = CollectCtx {
+                    is_ignored: &never_ignored,
+                    show_hidden,
+                    filter,
+                    deref_links,
+                };
+                ctx.collect_entry(root, None, meta.file_type(), &mut jobs);
             }
+            continue;
         }
-        collect_jobs(
-            root,
-            &|_: &Path| false,
+        #[cfg(feature = "git")]
+        if !no_git
+            && let Ok(dir_canon) = std::fs::canonicalize(root)
+            && let Ok(repo) = git2::Repository::discover(&dir_canon)
+            && let Some(canon_wd) = repo.workdir().and_then(|w| std::fs::canonicalize(w).ok())
+        {
+            let index_cell: std::cell::OnceCell<Option<git2::Index>> = std::cell::OnceCell::new();
+            let is_ignored = |p: &Path| {
+                let Ok(rel) = p.strip_prefix(&canon_wd) else {
+                    return false;
+                };
+                let Some((clean, mut dir_prefix)) = normalize_repo_rel(rel) else {
+                    return false;
+                };
+                if !repo.is_path_ignored(&clean).unwrap_or(false) {
+                    return false;
+                }
+                let index = index_cell.get_or_init(|| repo.index().ok());
+                if let Some(index) = index.as_ref()
+                    && is_tracked_in_index(index, &clean, &mut dir_prefix)
+                {
+                    return false;
+                }
+                true
+            };
+            // An explicitly listed gitignored directory (or `.` when invoked
+            // from inside one) has its contents listed by `--git-ignore`, so
+            // walk it without re-applying `.gitignore` rules.
+            if is_ignored(&dir_canon) {
+                let ctx = CollectCtx {
+                    is_ignored: &never_ignored,
+                    show_hidden,
+                    filter,
+                    deref_links,
+                };
+                ctx.collect_entry(root, Some(&dir_canon), meta.file_type(), &mut jobs);
+            } else {
+                let ctx = CollectCtx {
+                    is_ignored: &is_ignored,
+                    show_hidden,
+                    filter,
+                    deref_links,
+                };
+                ctx.collect_entry(root, Some(&dir_canon), meta.file_type(), &mut jobs);
+            }
+            continue;
+        }
+        let ctx = CollectCtx {
+            is_ignored: &never_ignored,
             show_hidden,
             filter,
             deref_links,
-            &mut jobs,
-        );
+        };
+        ctx.collect_entry(root, None, meta.file_type(), &mut jobs);
     }
     let mut seen = std::collections::HashSet::new();
     jobs.retain(|(path, _)| {
@@ -1023,6 +1058,41 @@ pub fn count_roots_filtered(
         seen.insert(key)
     });
     count_jobs(jobs)
+}
+
+#[cfg(feature = "git")]
+fn normalize_repo_rel(rel: &Path) -> Option<(PathBuf, Vec<u8>)> {
+    let mut clean = PathBuf::new();
+    let mut prefix = Vec::new();
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(part) => {
+                let bytes = part.as_encoded_bytes();
+                if bytes.contains(&0) {
+                    return None;
+                }
+                #[cfg(windows)]
+                part.to_str()?;
+                clean.push(part);
+                if !prefix.is_empty() {
+                    prefix.push(b'/');
+                }
+                prefix.extend_from_slice(bytes);
+            }
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!prefix.is_empty()).then_some((clean, prefix))
+}
+
+#[cfg(feature = "git")]
+fn is_tracked_in_index(index: &git2::Index, clean: &Path, dir_prefix: &mut Vec<u8>) -> bool {
+    if index.get_path(clean, 0).is_some() || index.conflict_get(clean).is_ok() {
+        return true;
+    }
+    dir_prefix.push(b'/');
+    index.find_prefix(&*dir_prefix).is_ok()
 }
 
 // Comment-syntax building blocks, shared between the many languages that use

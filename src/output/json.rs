@@ -265,9 +265,13 @@ impl<'a> Render<'a> {
     }
 
     /// Builds JSON entries for files named on the command line, whose code
-    /// share is taken of their own total.
+    /// share is taken of their own total (excluding un-dereferenced symlinks).
     fn build_files(&self, files: &[File<'_>]) -> JsonFiles {
-        let roots: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+        let roots: Vec<PathBuf> = files
+            .iter()
+            .filter(|f| !f.is_link() || f.deref_links)
+            .map(|f| f.path.clone())
+            .collect();
         self.build_files_under(files, &roots)
     }
 

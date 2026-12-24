@@ -125,8 +125,26 @@ impl Render<'_> {
         let filter_adapter = self
             .filter
             .map(|f| crate::output::loc_adapter::FileFilterAdapter::new(f, self.git));
+        // Without `-X`, explicit symlinks to files are not counted (directory
+        // symlinks are still entered as roots, matching listings).
+        let filtered_roots: Vec<PathBuf>;
+        let roots = if self.deref_links {
+            self.roots.as_slice()
+        } else {
+            filtered_roots = self
+                .roots
+                .iter()
+                .filter(|p| {
+                    !p.symlink_metadata()
+                        .is_ok_and(|m| m.file_type().is_symlink())
+                        || std::fs::metadata(p).is_ok_and(|m| m.is_dir())
+                })
+                .cloned()
+                .collect();
+            &filtered_roots
+        };
         let report = crate::loc::count_roots_filtered(
-            &self.roots,
+            roots,
             self.show_hidden,
             filter_adapter
                 .as_ref()

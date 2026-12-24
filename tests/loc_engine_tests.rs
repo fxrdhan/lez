@@ -5,6 +5,8 @@
 
 mod common;
 
+#[path = "loc_engine/gitignore_denominator.rs"]
+mod gitignore_denominator;
 #[path = "loc_engine/hidden_entries.rs"]
 mod hidden_entries;
 #[path = "loc_engine/languages.rs"]
