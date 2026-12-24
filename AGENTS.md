@@ -3,216 +3,269 @@ SPDX-FileCopyrightText: 2026 fxrdhan
 SPDX-License-Identifier: EUPL-1.2
 -->
 
-# AGENTS.md
+# Working on `lez`
 
-Guide for agents and contributors working on `lez`, a replacement for `ls` written in Rust (2024 edition, MSRV 1.90).
+`lez` is a Rust replacement for `ls`. It descends from `eza` and Benjamin Sago's `exa`.
+Keep listings read-only. A successful exit can still hide a lost path, a wrong timestamp or
+a write to the user's Git index.
 
-`lez` is a fork of `eza`, which is itself a fork of `exa` by Benjamin Sago.
+[Verifying claims](#verifying-claims) · [Architecture](#architecture) · [High-risk areas](#high-risk-areas) ·
+[Adding a flag](#a-cli-flag) · [Testing](#testing) · [PRs](#branches-commits-and-prs)
 
-## Quick reference
+## Before you edit
 
-- Branch off `dev` and open PRs against `dev`. `main` is for releases only.
-- Run tests with `cargo nextest run --workspace`, then `cargo test --doc`.
-- Use Conventional Commits, one change per commit, each with its own tests.
-- Fix CI failures by amending the commit that caused them, not by adding "fix CI" commits.
-- After opening a PR, watch its CI until it is ready to merge. The user merges it, never you.
-- Treat every filesystem syscall as expensive. Profile before optimizing.
-- Never panic or `unwrap` on user input or runtime I/O.
-- Reproduce upstream issues against our binary before working on them.
-- Verify every technical claim before you state it, however small: run our binary, read the code that decides it, check the primary source. Say plainly what you did not check. See [Verifying claims](#verifying-claims).
+- Check `git status --short --branch`, the staged and unstaged diffs, and the base of the current
+  branch. Keep other people's work intact. Start new work from `dev` and target `dev` in PRs.
+  Only releases go to `main`. The maintainer merges PRs.
+- Read the request, the relevant docs, the code that makes the decision and the tests that
+  exercise it. Identify the behavior to change and a nearby case that must keep working.
+  Treat suggested patches, issue comments and prior agent reports as hypotheses.
+- For a review, read the whole diff from the merge base, plus any uncommitted changes in scope.
+  Follow changed defaults and shared helpers to their callers. Report each finding with a
+  location, reproducer and user-visible consequence. Separate verified bugs, open design
+  choices and gaps in test coverage.
+
+## Verifying claims
+
+Verify each technical claim before making it. For behavior, check both the running program
+and the code responsible. For intent, check the original decision and compatibility promises.
+Use the steps below for bug reports and fixes.
+
+1. **Reproduce the report.** Build this checkout with `cargo build --locked`. Run the resulting
+   binary (normally `target/debug/lez`) by absolute path from a disposable fixture. Record the
+   revision, features, exact arguments, fixture and relevant settings. Note whether stdin
+   and stdout are terminals. Capture stdout, stderr and exit status separately.
+2. **Establish what changed.** For a release report, compare the reported tag and current code
+   with the same fixture. Give each worktree its own `CARGO_TARGET_DIR`. Check `git rev-parse HEAD`
+   and the binary's `--version` in each. Several commits can share a version. Trace the deciding
+   line with `git log -p` and check `git tag --contains <commit>`. To name the first bad release,
+   verify both sides of that release boundary. Otherwise report only the versions tested.
+3. **Test the explanation.** Trace the input through parsing, option selection and the code that
+   uses it. For a compound condition, vary one input at a time to make each relevant branch
+   change the result. Try a case that would disprove your explanation. If you cannot reproduce
+   the report, narrow down the differences before changing behavior.
+4. **Prove the fix.** Add a regression test, run it on the old code and check that it fails for
+   the reported reason. Run it again after the fix, together with the nearby case and the
+   original command. Assert the actual entries, values, order where promised, diagnostics and
+   exit status. Check that the test runner selected the test and the fixture exercised it.
+   Never weaken an assertion or skip a failing case just to get a green run.
+5. **Report the evidence.** Quote the decisive output or before/after difference. Give the
+   versions and platforms tested. State any remaining uncertainty alongside the claim.
+   Apply this to docs, commits, reviews and issue replies too. Derive counts from the data
+   with a script or `rg -c`. Keep private paths, account details and credentials out of reports.
+
+### When an argument is also a filename
+
+Create regular files `acc`, `foo` and `always` in an isolated directory. Give `foo` access and
+modification times in different years so the difference shows up in the default long view.
+The extra file catches accidental listings of the whole directory.
+
+| Command | What the test must observe |
+|---|---|
+| `lez -lt acc foo` | Exactly `acc` and `foo` appear. The timestamp on `foo` is its modification time. |
+| `lez -lt=acc foo` | Only `foo` appears, with its access time. |
+| `lez -lt -- acc foo` | Exactly `acc` and `foo` appear. Both words after `--` are paths. |
+
+All three should exit `0`. Checking only that `foo` appears would let the first command swallow
+`acc`. Also test the case where the colliding file is absent. Check each flag's own rules.
+For example, `-F always` treats `always` as a path and `-F=always` supplies a value.
+See [time aliases](tests/cli_options/time_aliases.rs) and [optional values](tests/cli_options/optional_values.rs).
 
 ## Architecture
 
-### Pipeline
+Follow one input all the way to the output. The same option can reach several renderers.
 
-```
-CLI args + env
-  -> src/options/         parse options (clap, theme YAML, LS_COLORS, env vars)
-  -> src/fs/              scan files and directories (Rayon, metadata cache, GitCache)
-  -> src/fs/filter.rs     filter and sort (hidden files, gitignore, globs, SortField)
-  -> src/output/          render (grid, table columns, icons, ANSI styles, tree)
-  -> stdout
-```
-
-### View mode selection
-
-`Mode::deduce` in [`src/options/view.rs`](src/options/view.rs) checks, in order:
-
-1. `--code`
-2. `--json`
-3. strict-mode checks
-4. TTY default (grid on a TTY, lines otherwise)
-5. `--long` (combined with `--grid`, this gives GridDetails)
-6. `--tree`
-7. `--oneline`
-
-Paired flags such as `--binary`/`--bytes` and `--blocks`/`--blocksize` use clap's `overrides_with`, so the last one given wins.
-
-### Source layout
-
-| Area | Location | What it does |
-|---|---|---|
-| Entry point | `src/main.rs`, `src/lib.rs`, `src/logger.rs` | Runs the CLI, logging (`LEZ_DEBUG`), signal handling, exit codes. |
-| Options | `src/options/` | Clap parsing, env vars, config discovery (`$LEZ_CONFIG_DIR`, `.lez.toml`), theme YAML, stdin input, option errors. |
-| Filesystem | `src/fs/` | File and directory model, metadata caching with `OnceLock`, traversal, sorting (`natord-plus-plus`), filtering, `.tar` and `.zip` inspection. |
-| OS features | `src/fs/feature/`, `src/fs/mounts/` | Git status (`git2`), xattrs, mount points, Linux capabilities (`capctl`), Linux file flags, SELinux MCS translation. |
-| File info | `src/info/` | File type classification (`FileType::Data`, `FileType::Image`, and so on). |
-| Output | `src/output/` | Grid, details, tree, lines and JSON renderers, Nerd Font icons, symlink targets, OSC 8 hyperlinks, column formatting. |
-| Line counting | `src/loc/`, `src/output/code.rs` | Parallel line counter for 55 languages (code, comments, blanks, Markdown code blocks). |
-| Theme | `src/theme/` | ANSI styles, `LS_COLORS`/`LEZ_COLORS` parsing, palette, git glyphs, quote styling. |
-
-### Other top-level files
-
-| Path | What it's for |
+| Start here | Responsibility |
 |---|---|
-| `Cargo.toml` | Manifest, release profile (LTO, strip, opt-level 3), features. |
-| `build.rs` | Generates `version_string.txt` (commit, date, features) for `--version`. |
-| `justfile` | Task recipes for build, test, lint, packaging and docs. |
-| `flake.nix` | Nix dev shell and CI build. |
-| `man/` | Pandoc sources for the man pages. |
-| `completions/` | Shell completions for bash, zsh, fish, nushell and PowerShell. |
-| `docs/` | Docs (`OPTIONS.md`, `CONFIGURATION.md`, `BENCHMARKS.md`, `RELEASE_NOTES.md`), ADRs, and the upstream triage log. |
-| `tests/` | Integration tests, fixtures, snapshots and powertests (see [Testing](#testing)). |
+| [Main](src/main.rs) and [app](src/app/mod.rs) | Keep startup, live OS adapters and process exits in `main`. `App` coordinates input paths, Git discovery, listing, streaming and output. |
+| [Parser](src/options/parser.rs) and [options](src/options/mod.rs) | `normalize_args` runs before clap. `Options::deduce` loads config and builds typed options. |
+| [View](src/options/view.rs) and [directory action](src/options/dir_action.rs) | Trace `Mode::deduce` and `DirAction::deduce` together for layouts, strict mode, trees and recursion. |
+| [Filesystem](src/fs/) | `dir.rs` reads entries, `file.rs` loads metadata lazily, `filter.rs` filters and sorts, `traversal.rs` defines descent policy. Check `recursive_size.rs` for totals. |
+| [Classification](src/info/), [theme](src/theme/) and [output](src/output/) | File types, colours, icons, escaping, columns and rendering. Check the separate [JSON](src/output/json.rs) and [line counting](src/loc/) paths. |
 
-## Development
+Follow [ADR-0001](docs/adr/0001-layered-architecture-and-boundaries.md) and the
+[boundary tests](tests/architecture/boundaries.rs). Keep clap in `main` and `options`.
+Pass environment, time and output streams to the library through existing adapters.
+Keep `fs` and `loc` independent. Document every unsafe block with a specific `// SAFETY:`
+justification, including platform-gated code. Preserve the boundary tests and their limits.
 
-### Common commands
+## High-risk areas
 
-| Task | Command |
-|---|---|
-| Check | `cargo check` or `just check` |
-| Build | `cargo build` / `cargo build --release`, or `just build` / `just build-release` |
-| Test | `just test` (runs `cargo nextest run --workspace` and `cargo test --doc`) |
-| CLI snapshot tests only | `cargo nextest run --test cli_tests` |
-| Lint and format | `just clippy`, `nix fmt` (or `cargo clippy`, `cargo fmt`) |
-| Coverage | `just coverage` or `just coverage-html` |
-| Benchmarks | `cargo bench` |
-| Man pages | `just man` |
-| Refresh snapshots | `just idump` (trycmd dumps), `just regen` (powertests) |
-| README screenshots | `just screenshots` (needs Docker and Nix) |
+Use the checks that match the behavior you touch, including indirect callers.
 
-### Testing
+### Arguments and configuration
 
-Use `cargo nextest run` rather than `cargo test`. The suite is split into 12 runner binaries, and nextest runs them in parallel without relinking. Nextest skips doc tests, so run `cargo test --doc` separately.
+- Test short clusters, separate flags, attached and spaced values, `=`, aliases, `--` and
+  paths on both sides of the option. Include a second path, a flag that takes its own value,
+  and a real file, directory or dangling link named like a value. Keep paths as `OsStr` or
+  `OsString`. Check invalid input and both orders of conflicting flags with and without `LEZ_STRICT`.
+- Trace file discovery in [`FileConfig::load_merged`](src/options/file_config.rs) and then
+  the resolution of each setting. An explicit `--config` bypasses automatic file discovery.
+  Test competing CLI, environment, trusted local and global settings where supported.
+  Remove the winning setting to prove the fallback. Include `--no-config`.
+- Keep modifiers passive. Compare the default, the modifier alone, its parent alone and
+  both together. For example, `-l --smart-group` must leave the group column off by default.
+  Add `-g` and check the column's contents too.
 
-Pin `cargo-nextest` to `0.9.128`. Later versions need rustc 1.91, which is above our MSRV.
+### Files, traversal and performance
 
-On macOS, add your terminal under System Settings > Privacy & Security > Developer Tools. Without this, `syspolicyd` can stall freshly linked test binaries.
+- A path can exist even if following it fails. Use `symlink_metadata` when the link itself
+  matters. Distinguish `NotFound`, permission errors and link loops. Mix valid and missing
+  inputs and check that valid entries survive. Never panic or unwrap user input or runtime I/O.
+  Route option errors through [`OptionsError`](src/options/error.rs). Check [exit codes](src/exits.rs)
+  for success (`0`), runtime errors (`1`), missing paths (`2`), bad options (`3`) and denied access (`13`).
+- Check cycles, `--level`, ignored subtrees and `--one-file-system` with multiple roots.
+  Put a distinct file beyond each boundary so accidental descent shows up in the result.
+  Check which directories were opened as well as what was printed. Compare tree, recursive
+  listings, JSON, totals and code counts wherever they share a traversal rule.
+- Treat local config, archives and scanned files as untrusted. Test opt-in, ownership,
+  permissions and symlinks for config, plus malformed inputs and sizes around each limit.
+  For Git changes, keep `update_index(false)` on [status queries](src/fs/feature/git.rs).
+  Compare the index bytes and mtime before and after listing a disposable repository.
+- Profile before optimizing. Keep the build profile, fixture, flags, colour settings and
+  filesystem the same across runs. Check the plain listing too. Resolve from memory first and
+  keep metadata, xattrs, directory probes, Git and time zone work lazy. On Linux run
+  `bash devtools/syscall-budget.sh target/debug/lez` with `strace`. Report syscall counts
+  and elapsed time separately. Only claim a FUSE, remote or automount result if measured there.
 
-Also on macOS, a suite run from a third-party app (iTerm, VS Code, Claude) finds `com.apple.provenance` on every file it creates, which lists as `@` in the long view. A long-view test that isn't about extended attributes passes `--no-extended`; see [TESTING.md](TESTING.md#your-test-reads-a-long-view).
+### Output and portability
 
-| Layer | Location | Notes |
-|---|---|---|
-| Unit tests | `#[cfg(test)]` modules in `src/` | `cargo test --lib` |
-| Integration tests | `tests/*.rs` runners, `tests/<domain>/` modules | Domains: `adversarial`, `architecture`, `cli`, `cli_options`, `filesystem`, `git`, `icons_theme`, `loc_engine`, `os_metadata`, `output_formatting`, `platform`, `sorting`. Shared helpers live in `tests/common/mod.rs`. |
-| CLI snapshots | `tests/cmd/`, `tests/gen/`, fixtures in `tests/itest/` | trycmd. Refresh with `just idump`. |
-| Line counting | `tests/itest-loc/` | Language fixtures for the LOC engine. |
-| Powertests | `tests/ptests/`, `powertest.yaml` | Generated flag permutations. Refresh with `just regen`. |
-
-### Waiting on long-running commands
-
-Don't poll. This applies to builds, test runs, background processes and CI.
-
-- For local commands, either run them synchronously with a long enough timeout, or start them in the background and wait for the completion notification. Sleep loops and repeated status checks waste context and add noise.
-- For GitHub Actions, use `gh run watch <run-id> --exit-status` or `gh pr checks <pr> --watch` in the background. Calling `gh run view` in a loop also runs into API rate limits.
+- Compare affected layouts on the same fixture. Check lines, grid, long, long grid, tree
+  and `--explain` where relevant. Compare a terminal with a pipe for automatic behavior.
+  Exercise names with whitespace, quotes, newlines, control and bidi characters.
+  Prevent terminal escapes from untrusted text.
+- Parse `--json` and assert the [document shape and fields](man/lez.1.md#json-output),
+  including duplicate basenames and missing fields. Keep terminal styling, truncation and
+  display-only glyphs out of the data. For `--zero`, compare raw, unquoted names byte for
+  byte with a NUL after every entry. On Unix include non-UTF-8 names where supported.
+- Use `Path` and `PathBuf`. Check platform-specific branches, including Windows drive
+  prefixes, Unix permissions, macOS attributes, iOS feature gates and FreeBSD APIs.
+  For Linux account and locale changes compare glibc and musl. Report cross-compilation
+  and tests run on the target separately.
 
 ## How to add things
 
 ### A CLI flag
 
-1. Define the argument in `src/options/parser.rs`.
-2. Turn it into an option in `src/options/mod.rs` or the relevant submodule (`view.rs`, `filter.rs`, `dir_action.rs`).
-3. If it can be set from the config file, handle it in `src/options/file_config.rs` and add it to `docs/config.example.toml`.
-4. Wire it through `src/main.rs` into the code in `src/fs/` or `src/output/` that uses it.
-5. Document it in `docs/OPTIONS.md` and `man/lez.1.md` (and highlight notable user-facing features in `README.md`).
-6. Update all five completion files under `completions/`, then regenerate the `eza` copies with `sed 's/lez/eza/g'`. `tests/cli_options/shell_completions.rs` checks that they match.
-7. Add integration tests under the right domain in `tests/`.
-
-If the flag uses `require_equals`, also make sure every shell completes after `=` rather than after a space, and add it to `powertest.yaml` as a bare key without `values:` (for example `--color=always`).
-
-An option that customizes how another option behaves (such as `--smart-group` for `--group`, `--git-glyphs` for `--git`, `--color-scale-mode` for `--color-scale`, or `--probe-empty-dirs` for `--icons`) must not implicitly enable its parent feature, so users can set it passively in shell aliases or configuration files.
+1. Define it in [the parser](src/options/parser.rs). Specify bare, explicit, invalid and
+   conflicting forms. Check argument normalization, aliases and any `overrides_with` pairs.
+2. Resolve it in `src/options/` and pass the typed setting to its consumers. Check whether
+   similar flags have a persistent setting. For config support update `src/options/file_config.rs`,
+   [the sample](docs/config.example.toml) and [configuration docs](docs/CONFIGURATION.md).
+3. Keep `--help`, [the option list](docs/OPTIONS.md) and [the manual](man/lez.1.md) consistent.
+   Show how to pass a value and how to force a path when ambiguous. Update the README for
+   notable features.
+4. Update the bash, zsh, fish, nushell and PowerShell scripts in [completions](completions/).
+   Regenerate each `eza` copy from its `lez` file with `sed 's/lez/eza/g'`. For `require_equals`,
+   complete after `=` and leave those flags undeclared in nushell. Check the
+   [shell tests](tests/cli_options/shell_completions.rs).
+5. Update [powertest.yaml](powertest.yaml). Put equals-only values in the key, e.g.
+   `--color=always` without a `values:` list. Add integration tests under the matching
+   `tests/<domain>/` and register new modules in `tests/<domain>_tests.rs`.
 
 ### An environment variable
 
-1. Declare it in `src/options/vars.rs`.
-2. Follow the lookup order `LEZ_*`, then `EZA_*`, then `EXA_*`, then the generic name (`LS_COLORS`, `TIME_STYLE`, `NO_COLOR`).
-3. Add it to `MockVars` in the same file, including the `get` and `set` match arms. If you skip this, `setting_an_unknown_variable_is_refused` panics.
+Declare it in [vars.rs](src/options/vars.rs). Update `MockVars` and its `get` and `set` arms.
+Check supported fallbacks in order (`LEZ_*`, `EZA_*`, `EXA_*`, generic). Test unset, empty,
+invalid and competing values. Document the supported names and precedence in
+[configuration](docs/CONFIGURATION.md) and the manual.
 
 ### An icon or a LOC language
 
-- Icons go in `src/output/icons.rs`, in either `FILENAME_ICONS` or `EXTENSION_ICONS`.
-- Languages go in `src/loc/mod.rs` (comment syntax, extensions, filenames), with a fixture in `tests/itest-loc/`.
+- Check the glyph against the intended font. Update `FILENAME_ICONS` or `EXTENSION_ICONS`
+  in [icons.rs](src/output/icons.rs) and test the winning rule and the fallback.
+- Add language rules in [src/loc/mod.rs](src/loc/mod.rs) and a [fixture](tests/itest-loc/)
+  with known code, comment and blank line counts.
 
-## Conventions
+## Testing
 
-### Verifying claims
+Use `cargo-nextest` 0.9.128, pinned in [CI](.github/workflows/ci.yml). It runs tests across
+binaries in parallel. Run doctests separately. Check `rustc --version` before reporting an
+MSRV result. Rust 1.90 and edition 2024 are in [Cargo.toml](Cargo.toml). Keep the MSRV in
+sync with [rust-toolchain.toml](rust-toolchain.toml) and CI.
 
-`lez` is a large codebase, and a wrong statement in a doc, a commit message, a PR or an upstream comment costs more to undo than it would have taken to check. Treat every technical claim as unverified until you have checked it, however small it is, and check it more than one way where you can.
+- Use [`TempTestDir`, `lez_cmd` and `lez_in`](tests/common/mod.rs) to isolate CLI tests.
+  Set `TZ=UTC` for fixed timestamps. Control relative time, locale and width when relevant.
+  Avoid hard-coded owners, case sensitivity and assumptions about permission checks.
+- On macOS, `com.apple.provenance` can add `@` to long listings. Use `--no-extended`
+  for unrelated tests. Follow [the test guide](TESTING.md#your-test-reads-a-long-view)
+  for xattr tests. If `syspolicyd` stalls fresh binaries, check Developer Tools access.
+- For a focused run, use the runner and test name, e.g.
+  `cargo nextest run --locked --test cli_options_tests time_aliases`. Use
+  `cargo nextest run --locked --test architecture_tests` when changing module boundaries.
 
-- **Run it.** For behavior, build this checkout and run `target/debug/lez` on a minimal reproduction, and quote what it printed. An installed `lez` may be an older release.
-- **Read the code that decides it.** Confirm behavior in the code path that produces it, not from a name, a doc comment or a test title. For example, a listing takes each file's type from `readdir` (`src/fs/dir.rs`) and stats only on demand (`File::metadata` in `src/fs/file.rs`), so a feature that needs mode bits, a device ID or file flags adds a stat even when it looks free.
-- **Use the primary source for outside facts.** Crate versions and MSRVs come from `cargo info`, upstream behavior from the issue thread and upstream's code, a glyph from the font itself. Not from memory.
-- **Recheck earlier notes before building on them.** `docs/UPSTREAM_TRIAGE.md` has been wrong before: it once had eza#1498 as still reproducing, and said Nerd Fonts had no MATLAB glyph. Any earlier note, PR body or report can be.
-- **Keep what you measured apart from what you expect.** A cost you have not measured is unmeasured, not a conflict with these rules. Describe a trade-off from both sides, and don't sort options into allowed and forbidden without evidence for each one.
-- **Derive numbers.** Counts in docs and commit messages come from the data, with a script or `rg -c`, not from tallying by hand.
-- **Label what stays unchecked.** If you could not verify a claim, say so where you make it.
+### Before submitting
 
-### Performance
+Run the following checks before pushing a PR. `just test` also runs the workspace and doc
+tests. Check [ci.yml](.github/workflows/ci.yml) for additional jobs and path filters.
 
-Every `stat`, `statx`, `is_executable` or `is_empty_dir` call is a round trip to the kernel. On FUSE filesystems (Unraid `shfs`, `bindfs`), network shares (NFS, CIFS) and spinning disks, that cost adds up fast. Write code with that in mind.
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --features git,inspect-archives -- -D warnings
+RUSTDOCFLAGS="--deny warnings" cargo doc --locked --no-deps --features git,inspect-archives
+cargo nextest run --workspace --locked
+cargo test --locked --doc
+```
 
-- **Profile first.** Don't guess the bottleneck from reading the code; it's often I/O rather than CPU. Measure with `strace -c`, `hyperfine` or a flamegraph on a realistic workload before changing anything, and measure again before calling it fixed.
-- **Check memory before disk.** Resolve what you can from in-memory data (theme extension and filename styles, lookup tables) before touching metadata. PR #87 cut `statx` calls by 99.7% just by resolving extension styles before `is_executable_file`.
-- **Keep metadata lazy.** Don't load metadata eagerly on `File`. Xattrs, git status, security context, mounts and recursive sizes are behind `OnceLock` and should only load when the current view needs them.
-- **Parallelize batch work** such as directory scans and line counting with Rayon's `par_iter()`.
-- **Memoize repeated lookups**, as `Dir::contains` does.
+Check the builds that turn off one or both default features. CI treats warnings as errors.
 
-### Errors and exit codes
+```sh
+for features in "" git inspect-archives
+do
+    RUSTFLAGS="--deny warnings" cargo check --locked --all-targets \
+        --no-default-features --features "$features" || exit 1
+done
+```
 
-Never panic or `unwrap` on user input or runtime I/O. Option errors go through `OptionsError` in `src/options/error.rs`.
+- For optional behavior, run the [feature-disabled CLI tests](tests/cli_options/feature_combinations.rs)
+  with the relevant feature off. To test a build with both disabled, run
+  `cargo nextest run --locked --no-default-features --test cli_options_tests no_git_feature no_inspect_archives_feature`.
+- For output changes, run `cargo nextest run --locked --test cli_tests`. The generated
+  suites in `tests/gen/` and `tests/ptests/` run in the [Nix sandbox](nix/trycmd.nix) with
+  `just itest-gen`. Inspect unexpected differences before regenerating. The [recipes](justfile)
+  for `just idump` and `just regen` delete existing snapshots.
+  Protect local work, review each changed expectation and rerun the affected suite.
+- For docs, verify links and anchors, run examples and check that referenced paths and
+  commands exist. Run `just man` for manual changes. Some tests read docs and completions
+  directly. Use `just --list` for coverage, build and packaging recipes.
 
-| Code | Meaning |
-|---|---|
-| `0` | Success |
-| `1` | I/O or runtime error (other than permissions) |
-| `2` | An input path doesn't exist |
-| `3` | Invalid or conflicting options |
-| `13` | Permission denied (`EACCES`) |
+## Dependencies and upstream issues
 
-### Platforms and features
+- Check the resolved version in `Cargo.lock`. Use `cargo info <crate>@<version>` and the
+  crate's manifest at that release to verify its MSRV. Check changed defaults, enabled
+  features, transitive updates and side effects. Run the behavior tests and
+  `cargo deny --locked check bans licenses sources` for dependency changes.
+- Port changes from `eza-community/eza` by hand. Read the original thread and code, check
+  the PR's merge status and reproduce against our binary first. Compare upstream and
+  `lez` on the same fixture. Check [the triage log](docs/UPSTREAM_TRIAGE.md) for previous
+  decisions and verify them against current code. Use a Linux container or the
+  [Windows probe](.github/workflows/windows-probe.yml) for platform-specific reports.
+  Read the probe's log for each exit code. The workflow can pass even if a command fails.
 
-Cargo features:
+## Branches, commits and PRs
 
-- `git` (default): repository status via `git2`.
-- `inspect-archives` (default): listing the contents of `.tar` and `.zip` archives.
-- `vendored-openssl`, `vendored-libgit2`: for static builds.
+- Review the staged diff and run `git diff --cached --check`. Commit each verified change
+  locally with its tests before starting the next. Use Conventional Commits and preserve SPDX
+  headers. Mark breaking changes with `!` and explain the migration. Review the final diff
+  against the PR base for unrelated files, unintended snapshot updates and behavior changes.
+- Push only with authorization. Follow the [PR template](.github/PULL_REQUEST_TEMPLATE/pull_request_template.md).
+  List the commands and platforms actually tested and any outstanding checks. Link the issue
+  and upstream references. Follow [the release guide](docs/RELEASE_NOTES.md) for changelogs.
+- Release PRs target `main` from `release-v*` or `dev`. Publication requires passing CI on
+  `main` for the tagged commit, including release-mode tests.
 
-Build with `--no-default-features` to drop Git and archive support.
+### Waiting on long-running commands
 
-Platform-specific code:
+Wait for local commands to finish or use a background completion notification. For Actions,
+use `gh pr checks <pr> --watch` or `gh run watch <run-id> --exit-status`. Avoid polling loops.
 
-- Linux: `capctl`, `proc-mounts`, `FS_IOC_GETFLAGS` file flags, SELinux MCS translation.
-- Unix: `uzers` for user and group names, through `src/fs/accounts.rs`, which asks the C library itself on iOS, where `uzers` does not build.
-- macOS: `com.apple.*` xattrs, BSD file flags.
-- iOS: `aarch64-apple-ios` builds with `IPHONEOS_DEPLOYMENT_TARGET` set, and CI builds it. Xattrs, mounts and file flags are gated on macOS and are off there.
-- Windows: `windows-sys` for the console and file attributes.
+After opening a PR, follow it through CI and review.
 
-Use `Path` and `PathBuf` methods instead of hardcoding `/` or `\`.
-
-### Branches, commits and PRs
-
-- Do all work on branches off `dev` and open PRs against `dev`. `main` only receives release merges (`release-v*` or `dev`) with a clean changelog (following [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md)) and a version tag. A tag publishes only once CI, release-mode tests included, has passed on `main` for its commit.
-- Write commit titles as Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:` and so on).
-- Keep commits atomic. Each fix or feature gets its own commit with its tests, and unrelated changes don't share a commit.
-- Keep history clean. If CI fails or you spot a typo, amend the commit that caused it and `git push --force-with-lease`.
-- Follow the PR template in `.github/PULL_REQUEST_TEMPLATE/pull_request_template.md`.
-- After opening a PR, stay with it until it is ready to merge: every check green on its latest commit, no conflict with `dev`, and every review comment answered. Wait on CI as [Waiting on long-running commands](#waiting-on-long-running-commands) describes, and fix a red check by amending the commit that caused it. A red or conflicted PR is never just waiting on review.
-- Don't merge the PR yourself. Once it is ready, say so and leave the merge to the user.
-
-## Upstream issues
-
-We port changes from `eza-community/eza` by hand rather than tracking it as a git remote.
-
-1. Reproduce an upstream report against our binary before working on it. Many are already fixed here or turn out to have outside causes.
-2. Linux-only reports can be reproduced on macOS with Docker (`rust:*-bookworm`). Windows behavior can be checked with `.github/workflows/windows-probe.yml`.
-3. The audit tables, declined items, pending decisions and the upstream issues not yet recorded are in [`docs/UPSTREAM_TRIAGE.md`](docs/UPSTREAM_TRIAGE.md), along with how to refresh it.
+- Inspect the first failing step, its log and annotations. A cancelled job with no steps
+  may never have acquired a runner. Diagnose that before editing code or retrying.
+- For a code failure, reproduce it, fix it and amend the responsible commit. After rewriting
+  history, verify the remote tip before an authorized `git push --force-with-lease`.
+- Recheck the latest head after every push. Distinguish skipped jobs from tests that ran.
+  Only report the PR ready when `CI result` and all other required checks pass for that
+  head, the branch has no conflicts and every review comment is addressed.
+  **Never merge the PR yourself.**
