@@ -493,6 +493,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
 
             let dir = match dir.read() {
                 Ok(dir) => dir,
+                Err(e) if depth > 0 && crate::fs::traversal::is_dataless_deadlock(&e) => continue,
                 Err(e) => {
                     // What was listed so far goes out first, so the message
                     // lands where it happened, as `ls` has it.
@@ -1105,6 +1106,9 @@ fn git_repos_column_enabled(options: &Options) -> bool {
 /// `start` itself.
 pub(crate) fn collect_child_git_repos(start: &Path, max_depth: usize, out: &mut Vec<PathBuf>) {
     fn walk(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 0 && crate::fs::is_path_dataless(dir) {
+            return;
+        }
         let entries = match stdfs::read_dir(dir) {
             Ok(e) => e,
             Err(_) => return,

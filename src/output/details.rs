@@ -442,6 +442,8 @@ impl<'a> Render<'a> {
                         Ok(d) => {
                             dir = Some(d);
                         }
+                        Err(e) if depth.0 > 0 && crate::fs::traversal::is_dataless_deadlock(&e) => {
+                        }
                         Err(e) => {
                             errors.push((e, None));
                         }
@@ -498,6 +500,7 @@ impl<'a> Render<'a> {
                 #[cfg(feature = "inspect-archives")]
                 if self.opts.inspect_archives
                     && egg.file.is_file()
+                    && !egg.file.is_dataless()
                     && crate::fs::archives::is_archive_name(&egg.file.name)
                     && !egg.file.is_all_all
                 {
@@ -1092,6 +1095,169 @@ mod tests {
         assert!(
             err.contains("1 hidden"),
             "expected hidden warning in injected err buffer, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn tree_skips_dataless_child_directory_without_error() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_details_dataless_")
+            .tempdir()
+            .unwrap();
+        let cloud_dir = temp.path().join("cloud_sub");
+        fs::create_dir(&cloud_dir).unwrap();
+        fs::write(cloud_dir.join("hidden_inside.txt"), b"x").unwrap();
+
+        let child_file = File::from_args(cloud_dir, None, None, false, false, false, None);
+        child_file.set_dataless_for_test(true);
+
+        let opts = tree_options();
+        let filter = base_filter();
+        let theme = plain_theme();
+        let file_style = FileNameOptions {
+            quote_style: QuoteStyle::Never,
+            ..FileNameOptions::default()
+        };
+        let env = test_env();
+        let render = Render {
+            dir: None,
+            files: vec![child_file],
+            theme: &theme,
+            file_style: &file_style,
+            opts: &opts,
+            recurse: Some(RecurseOptions {
+                tree: true,
+                max_depth: None,
+            }),
+            filter: &filter,
+            git_ignoring: false,
+            git: None,
+            git_repos: false,
+            summary: false,
+            total_entries: false,
+            one_file_system: false,
+            env: &env,
+        };
+
+        let mut table = None;
+        let mut rows = Vec::new();
+        let mut summary = None;
+        let mut exit_status = crate::exits::SUCCESS;
+        let mut walk = TreeWalk {
+            table: &mut table,
+            rows: &mut rows,
+            color_scale_info: None,
+            summary: &mut summary,
+            hidden_count: None,
+            exit_status: &mut exit_status,
+        };
+        render.add_files_to_table(
+            &mut walk,
+            &render.files,
+            TreeDepth::root().deeper(),
+            &AncestorSet::new(false),
+        );
+
+        assert_eq!(exit_status, crate::exits::SUCCESS);
+        let names: Vec<String> = rows
+            .iter()
+            .map(|r| r.name.contents.strings().to_string())
+            .collect();
+        assert!(names.iter().any(|n| n.contains("cloud_sub")), "{names:?}");
+        assert!(
+            !names.iter().any(|n| n.contains("hidden_inside.txt")),
+            "dataless child must not be descended into: {names:?}"
+        );
+    }
+
+    #[cfg(feature = "inspect-archives")]
+    #[test]
+    fn inspect_archives_skips_dataless_archive_file() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_details_archive_dataless_")
+            .tempdir()
+            .unwrap();
+        let tar_path = temp.path().join("bundle.tar");
+
+        // Minimal valid POSIX ustar header for "inside.txt" + two zero trailer blocks.
+        let mut tar = vec![0u8; 512 * 3];
+        let name = b"inside.txt";
+        tar[..name.len()].copy_from_slice(name);
+        tar[100..108].copy_from_slice(b"0000644\0");
+        tar[108..116].copy_from_slice(b"0000000\0");
+        tar[116..124].copy_from_slice(b"0000000\0");
+        tar[124..136].copy_from_slice(b"00000000000\0");
+        tar[136..148].copy_from_slice(b"00000000000\0");
+        tar[148..156].copy_from_slice(b"        ");
+        tar[156] = b'0';
+        tar[257..263].copy_from_slice(b"ustar\0");
+        tar[263..265].copy_from_slice(b"00");
+        let chksum: u32 = tar[..512].iter().map(|&b| u32::from(b)).sum();
+        let chksum_str = format!("{chksum:06o}\0 ");
+        tar[148..156].copy_from_slice(chksum_str.as_bytes());
+        fs::write(&tar_path, tar).unwrap();
+
+        let mut opts = tree_options();
+        opts.inspect_archives = true;
+        let filter = base_filter();
+        let theme = plain_theme();
+        let file_style = FileNameOptions {
+            quote_style: QuoteStyle::Never,
+            ..FileNameOptions::default()
+        };
+        let env = test_env();
+
+        let render_names = |dataless: bool| {
+            let file = File::from_args(tar_path.clone(), None, None, false, false, false, None);
+            file.set_dataless_for_test(dataless);
+            let render = Render {
+                dir: None,
+                files: vec![file],
+                theme: &theme,
+                file_style: &file_style,
+                opts: &opts,
+                recurse: None,
+                filter: &filter,
+                git_ignoring: false,
+                git: None,
+                git_repos: false,
+                summary: false,
+                total_entries: false,
+                one_file_system: false,
+                env: &env,
+            };
+            let mut table = None;
+            let mut rows = Vec::new();
+            let mut summary = None;
+            let mut exit_status = crate::exits::SUCCESS;
+            let mut walk = TreeWalk {
+                table: &mut table,
+                rows: &mut rows,
+                color_scale_info: None,
+                summary: &mut summary,
+                hidden_count: None,
+                exit_status: &mut exit_status,
+            };
+            render.add_files_to_table(
+                &mut walk,
+                &render.files,
+                TreeDepth::root(),
+                &AncestorSet::new(false),
+            );
+            rows.into_iter()
+                .map(|r| r.name.contents.strings().to_string())
+                .collect::<Vec<_>>()
+        };
+
+        let local_names = render_names(false);
+        assert!(
+            local_names.iter().any(|n| n.contains("inside.txt")),
+            "local archive should expand: {local_names:?}"
+        );
+        let cloud_names = render_names(true);
+        assert!(
+            !cloud_names.iter().any(|n| n.contains("inside.txt")),
+            "dataless archive must not be read: {cloud_names:?}"
         );
     }
 }

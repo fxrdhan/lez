@@ -15,6 +15,22 @@ use crate::fs::filter::FileFilter;
 use crate::fs::hidden_count::HiddenCount;
 use crate::fs::{Dir, File, ReadDirOptions};
 
+/// Returns whether `err` represents `EDEADLK` (`os error 11`), which macOS
+/// returns when reading an unhydrated `SF_DATALESS` directory while dataless
+/// materialization is disabled.
+#[must_use]
+pub fn is_dataless_deadlock(err: &std::io::Error) -> bool {
+    #[cfg(any(target_os = "macos", test))]
+    {
+        err.kind() == std::io::ErrorKind::Deadlock
+    }
+    #[cfg(not(any(target_os = "macos", test)))]
+    {
+        let _ = err;
+        false
+    }
+}
+
 /// Tracks canonical ancestor directories to detect symlink cycles when
 /// `--follow-symlinks` is active, and optionally the starting device ID when
 /// `--one-file-system` is active.
@@ -218,6 +234,17 @@ impl<'a> TraversalPolicy<'a> {
                 .is_some_and(|git| git.is_submodule_path(&file.path))
     }
 
+    /// Whether `file` is (or, under `--follow-symlinks`, resolves to) a macOS
+    /// `SF_DATALESS` online-only cloud placeholder that recursive traversal
+    /// must not descend into.
+    #[must_use]
+    pub fn is_pruned_dataless(&self, file: &File<'_>) -> bool {
+        file.is_dataless()
+            || (self.follow_links
+                && file.is_link()
+                && file.chain_end().is_some_and(File::is_dataless))
+    }
+
     /// Whether traversal should descend into `file` at `depth`.
     #[must_use]
     pub fn should_descend(
@@ -234,6 +261,9 @@ impl<'a> TraversalPolicy<'a> {
             return false;
         }
         if !self.is_descendable_dir(file) {
+            return false;
+        }
+        if depth > 0 && self.is_pruned_dataless(file) {
             return false;
         }
         if self.is_pruned_submodule(file) {
@@ -275,5 +305,86 @@ mod tests {
 
         let nested = other.with_dir(&path);
         assert!(nested.crosses_filesystem(&file));
+    }
+
+    #[test]
+    fn is_dataless_deadlock_matches_deadlock_kind() {
+        assert!(is_dataless_deadlock(&std::io::Error::from(
+            std::io::ErrorKind::Deadlock
+        )));
+        assert!(!is_dataless_deadlock(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
+        assert!(!is_dataless_deadlock(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
+    }
+
+    #[test]
+    fn should_descend_prunes_dataless_only_below_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cloud");
+        std::fs::create_dir(&path).unwrap();
+        let file = File::from_args(path, None, None, false, false, false, None);
+        file.set_dataless_for_test(true);
+
+        use crate::fs::DotFilter;
+        use crate::fs::filter::{GitIgnore, IgnoreCacheDir, IgnorePatterns, SortCase, SortField};
+        use crate::fs::hidden_count::WarnHiddenMode;
+        let filter = FileFilter {
+            sort_field: SortField::Name(SortCase::AaBbCc),
+            flags: vec![],
+            dot_filter: DotFilter::JustFiles,
+            ignore_patterns: IgnorePatterns::empty(),
+            ignore_cachedir: IgnoreCacheDir::Off,
+            warn_hidden: WarnHiddenMode::default(),
+            ignore_submodule_contents: false,
+            include_patterns: IgnorePatterns::empty(),
+            ignore_patterns_caseins: IgnorePatterns::empty_insensitive(),
+            git_ignore: GitIgnore::Off,
+            since: None,
+            no_symlinks: false,
+            show_symlinks: false,
+            no_system: false,
+            no_hidden_attrib: false,
+            no_hidden_links: false,
+            collator: None,
+            is_explicit_sort: false,
+        };
+        let policy = TraversalPolicy {
+            filter: &filter,
+            git: None,
+            git_ignoring: false,
+            deref_links: false,
+            follow_links: false,
+            one_file_system: false,
+            total_size: false,
+            mime_read_contents: false,
+            recursing: true,
+        };
+        let ancestors = AncestorSet::new(false);
+        let recurse = Some(RecurseOptions {
+            tree: true,
+            max_depth: None,
+        });
+
+        assert!(policy.should_descend(&file, 0, recurse, &ancestors));
+        assert!(!policy.should_descend(&file, 1, recurse, &ancestors));
+
+        let target = dir.path().join("cloud_target");
+        std::fs::create_dir(&target).unwrap();
+        let link_path = dir.path().join("cloud_link");
+        std::os::unix::fs::symlink(&target, &link_path).unwrap();
+        let link = File::from_args(link_path, None, None, false, false, false, None);
+        link.set_dataless_for_test(false);
+        link.chain_end().unwrap().set_dataless_for_test(true);
+
+        let follow_policy = TraversalPolicy {
+            follow_links: true,
+            ..policy
+        };
+        assert!(follow_policy.is_pruned_dataless(&link));
+        assert!(follow_policy.should_descend(&link, 0, recurse, &ancestors));
+        assert!(!follow_policy.should_descend(&link, 1, recurse, &ancestors));
     }
 }

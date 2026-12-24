@@ -704,7 +704,7 @@ impl<'a> Table<'a> {
     fn subdir_git_repo(&self, file: &File<'_>, status: bool) -> f::SubdirGitRepo {
         debug!("Getting subdir repo status for path {:?}", file.path);
 
-        if file.is_directory() && !file.is_git_dir() {
+        if file.is_directory() && !file.is_git_dir() && !file.is_dataless() {
             return f::SubdirGitRepo::from_path(&file.path, status);
         }
         f::SubdirGitRepo::default()
@@ -952,5 +952,27 @@ mod tests {
         assert!(rendered_row.contains("Rust"), "row: {rendered_row:?}");
         assert!(rendered_row.contains("2"), "row: {rendered_row:?}");
         assert!(rendered_row.contains("50.0%"), "row: {rendered_row:?}");
+    }
+
+    #[test]
+    fn subdir_git_repo_skips_dataless_directory() {
+        let dir = tempfile::Builder::new()
+            .prefix("lez_table_dataless_git_")
+            .tempdir()
+            .unwrap();
+        let repo = dir.path().join("cloud_repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+
+        let cloud_file = File::from_args(repo, None, None, false, false, false, None);
+        cloud_file.set_dataless_for_test(true);
+
+        let opts = table_options(minimal_columns());
+        let theme = plain_theme();
+        let env = test_env(locale::Numeric::english());
+        let table = Table::new(&opts, None, &theme, false, &env);
+        assert_eq!(
+            table.subdir_git_repo(&cloud_file, true),
+            f::SubdirGitRepo::default()
+        );
     }
 }

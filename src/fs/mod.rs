@@ -14,7 +14,8 @@ pub mod accounts;
 pub mod archives;
 mod file;
 pub use self::file::{
-    DEFAULT_WINDOWS_PATHEXT, EmptyDirStatus, File, FileOptions, FileTarget, parse_pathext,
+    DEFAULT_WINDOWS_PATHEXT, EmptyDirStatus, File, FileOptions, FileTarget, SF_DATALESS,
+    is_path_dataless, parse_pathext,
 };
 
 pub mod dir_action;

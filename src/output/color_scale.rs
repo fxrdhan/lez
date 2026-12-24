@@ -261,6 +261,7 @@ fn update_information_recursively(
             && r.is_some_and(|x| !x.is_too_deep(depth.0))
             && !file.is_all_all
             && !policy.is_pruned_submodule(file)
+            && !(policy.is_pruned_dataless(file) && (!r.is_some_and(|x| x.tree) || depth.0 > 0))
         {
             match file.read_dir() {
                 Ok(dir) => {
@@ -909,6 +910,76 @@ mod test {
         } else {
             panic!("Expected RGB colors");
         }
+    }
+
+    #[test]
+    fn update_information_recursively_skips_dataless_dirs_in_tree_and_recurse() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_color_scale_dataless_")
+            .tempdir()
+            .unwrap();
+        let dl_dir = temp.path().join("cloud_dir");
+        std::fs::create_dir(&dl_dir).unwrap();
+        std::fs::write(dl_dir.join("huge.bin"), vec![0u8; 4096]).unwrap();
+
+        let file = File::from_args(dl_dir, None, None, false, false, false, None);
+        file.set_dataless_for_test(true);
+
+        let filter = make_test_filter(vec![], vec![]);
+        let opts = ColorScaleOptions {
+            mode: ColorScaleMode::Gradient,
+            min_luminance: 40,
+            max_luminance: 100,
+            size: true,
+            age: false,
+            depth: ColorDepth::TrueColor,
+        };
+
+        // `-lT` at depth > 0 must skip dataless child dir.
+        let mut tree_info = ColorScaleInformation {
+            options: opts,
+            accessed: None,
+            changed: None,
+            created: None,
+            modified: None,
+            size: None,
+        };
+        update_information_recursively(
+            &mut tree_info,
+            std::slice::from_ref(&file),
+            &filter,
+            None,
+            false,
+            TreeDepth::root().deeper(),
+            Some(RecurseOptions {
+                tree: true,
+                max_depth: None,
+            }),
+        );
+        assert!(tree_info.size.is_none());
+
+        // `-lR` at depth == 0 (`files` are already children) must also skip dataless dir.
+        let mut recurse_info = ColorScaleInformation {
+            options: opts,
+            accessed: None,
+            changed: None,
+            created: None,
+            modified: None,
+            size: None,
+        };
+        update_information_recursively(
+            &mut recurse_info,
+            std::slice::from_ref(&file),
+            &filter,
+            None,
+            false,
+            TreeDepth::root(),
+            Some(RecurseOptions {
+                tree: false,
+                max_depth: None,
+            }),
+        );
+        assert!(recurse_info.size.is_none());
     }
 
     #[test]
