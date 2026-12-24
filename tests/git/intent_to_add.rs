@@ -74,6 +74,32 @@ fn an_empty_intent_to_add_file_is_new_and_not_staged() {
     repo.git(&["add", "-N", "empty.txt"]);
 
     assert_eq!(git_rows(&repo), "-- committed.txt\n-N empty.txt\n");
+    // Listing must leave `.git/index` untouched so `INTENT_TO_ADD` is not wiped.
+    assert_eq!(
+        String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .current_dir(repo.path())
+                .args(["status", "--porcelain"])
+                .output()
+                .expect("run git status")
+                .stdout
+        ),
+        " A empty.txt\n"
+    );
+    // `--git-repos` must also leave `.git/index` untouched.
+    let parent = repo.path().parent().expect("repo parent");
+    let _ = success_stdout(lez_in(parent).args(["-l", "--git-repos"]).arg(repo.path()));
+    assert_eq!(
+        String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .current_dir(repo.path())
+                .args(["status", "--porcelain"])
+                .output()
+                .expect("run git status")
+                .stdout
+        ),
+        " A empty.txt\n"
+    );
 }
 
 /// The same empty blob staged for real, then changed, is a staged new file

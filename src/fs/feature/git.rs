@@ -528,7 +528,7 @@ impl GitRepo {
     ) -> Result<Self, PathBuf> {
         info!("Opening Git repository for {path:?} ({flags:?})");
         let unused: [&OsStr; 0] = [];
-        let repo = match git2::Repository::open_ext(&path, flags, unused) {
+        let mut repo = match git2::Repository::open_ext(&path, flags, unused) {
             Ok(r) => r,
             Err(e) => {
                 error!("Error opening Git repository for {path:?}: {e:?}");
@@ -589,9 +589,15 @@ fn repo_to_statuses(
 
     info!("Getting Git statuses for repo with workdir {workdir:?}");
 
-    // Mirror `GIT_STATUS_OPT_DEFAULTS`, which libgit2 applies when given no options.
+    // Mirror `GIT_STATUS_OPT_DEFAULTS`, which libgit2 applies when given no
+    // options, except keep `update_index` disabled: a directory listing must
+    // never mutate `.git/index` (and libgit2 2.0.0's default best-effort
+    // refresh drops `INTENT_TO_ADD` on empty `git add -N` entries).
     let mut options = git2::StatusOptions::new();
-    options.include_ignored(true).include_untracked(true);
+    options
+        .include_ignored(true)
+        .include_untracked(true)
+        .update_index(false);
 
     // Limit the scan to the listed paths: a small corner of a large repository
     // should not pay for a scan of the whole working tree. Roots at or outside
@@ -604,11 +610,25 @@ fn repo_to_statuses(
             _ => None,
         })
         .collect();
-    let limited = pathspecs.is_some();
+    let mut limited = false;
     if let Some(pathspecs) = pathspecs {
         debug!("Limiting Git status scan to {pathspecs:?}");
+        let mut applied = true;
         for spec in pathspecs {
-            options.pathspec(spec);
+            if let Err(e) = options.pathspec(spec) {
+                warn!("Failed to add Git status pathspec {spec:?}: {e}; falling back to full scan");
+                applied = false;
+                break;
+            }
+        }
+        if applied {
+            limited = true;
+        } else {
+            options = git2::StatusOptions::new();
+            options
+                .include_ignored(true)
+                .include_untracked(true)
+                .update_index(false);
         }
     }
 
@@ -956,7 +976,17 @@ impl f::SubdirGitRepo {
                     is_worktree,
                 };
             }
-            match repo.statuses(None) {
+            // Mirror `repo.statuses(None)` defaults (`INCLUDE_IGNORED`,
+            // `INCLUDE_UNTRACKED`, `RECURSE_UNTRACKED_DIRS`) while keeping
+            // `update_index` disabled so `--git-repos` never mutates
+            // `.git/index` (libgit2 2.0.0 refreshes best-effort by default).
+            let mut options = git2::StatusOptions::new();
+            options
+                .include_ignored(true)
+                .include_untracked(true)
+                .recurse_untracked_dirs(true)
+                .update_index(false);
+            match repo.statuses(Some(&mut options)) {
                 Ok(es) => {
                     if es.iter().any(|s| s.status() != git2::Status::IGNORED) {
                         return Self {
