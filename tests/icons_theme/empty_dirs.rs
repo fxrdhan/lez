@@ -220,6 +220,34 @@ fn probe_empty_dirs_never_stops_the_filesystem_being_asked() {
     assert_eq!(stderr.matches(" Statting file ").count(), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn probe_empty_dirs_never_skips_stats_with_cloud_theme_keys() {
+    let dir = fixture();
+    let cfg = TempTestDir::new("probe_empty_dirs_cloud_theme");
+    cfg.create_file(
+        "theme.yml",
+        b"extensions:\n  .default_directory_cloud: {icon: {glyph: 'C'}}\n  .default_directory: {icon: {glyph: 'D'}}\n",
+    );
+    let output = lez_cmd()
+        .env("LEZ_DEBUG", "trace")
+        .env("LEZ_CONFIG_DIR", cfg.path())
+        .args([
+            "-1",
+            "-D",
+            "--icons=always",
+            "--color=never",
+            "--probe-empty-dirs=never",
+        ])
+        .arg(dir.path())
+        .output()
+        .expect("run lez");
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+    assert_eq!(stderr.matches("is_empty_directory: reading dir").count(), 0);
+    assert_eq!(stderr.matches(" Statting file ").count(), 1);
+}
+
 #[test]
 fn explain_reports_disabled_empty_dir_probing() {
     let dir = TempTestDir::new("explain_probe_empty_dirs");

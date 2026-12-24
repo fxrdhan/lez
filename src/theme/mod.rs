@@ -669,8 +669,10 @@ pub(crate) struct FileDefaults;
 #[rustfmt::skip]
 impl FileDefaults {
     pub const DIRECTORY: &'static str       = ".default_directory";
+    pub const DIRECTORY_CLOUD: &'static str = ".default_directory_cloud";
     pub const DIRECTORY_EMPTY: &'static str = ".default_directory_empty";
     pub const FILE: &'static str            = ".default_file";
+    pub const FILE_CLOUD: &'static str      = ".default_file_cloud";
     pub const FILE_UNKNOWN: &'static str    = ".default_file_unknown";
 }
 
@@ -679,6 +681,8 @@ impl FileDefaults {
 pub enum ThemeEntry {
     /// `directorynames`, by the directory's name.
     DirectoryName,
+    /// `extensions` `.default_directory_cloud`.
+    CloudDirectoryDefault,
     /// `extensions` `.default_directory_empty`.
     EmptyDirectoryDefault,
     /// `extensions` `.default_directory`.
@@ -689,6 +693,8 @@ pub enum ThemeEntry {
     Extension,
     /// `mimetypes`, by the file's MIME type.
     MimeType,
+    /// `extensions` `.default_file_cloud`.
+    CloudFileDefault,
     /// `extensions` `.default_file`.
     FileDefault,
     /// `extensions` `.default_file_unknown`.
@@ -742,7 +748,18 @@ impl Theme {
         Some(NameOverride { style, entry, glob })
     }
 
-    /// The theme file's entry for a directory: by name, then the defaults.
+    /// Checks whether a directory entry is dataless while respecting
+    /// `self.empty_dir_probe` (`Never` must not issue a `stat` syscall).
+    fn dir_is_dataless(&self, file: &File<'_>) -> bool {
+        if matches!(self.empty_dir_probe, EmptyDirProbe::Never) {
+            file.is_dataless_if_cached()
+        } else {
+            file.is_dataless()
+        }
+    }
+
+    /// The theme file's entry for a directory: cloud override when dataless,
+    /// then by name, then the defaults.
     fn directory_override<F>(
         &self,
         file: &File<'_>,
@@ -751,6 +768,13 @@ impl Theme {
     where
         F: FnOnce(&File<'_>) -> bool,
     {
+        if let Some(ref ext_overrides) = self.ui.extensions
+            && let Some(cloud_override) = ext_overrides.get(FileDefaults::DIRECTORY_CLOUD)
+            && self.dir_is_dataless(file)
+        {
+            return Some((cloud_override, ThemeEntry::CloudDirectoryDefault));
+        }
+
         if let Some(ref dir_overrides) = self.ui.directorynames
             && let Some(dir_override) = dir_overrides.get(&file.name)
         {
@@ -758,7 +782,10 @@ impl Theme {
         }
 
         if let Some(ref ext_overrides) = self.ui.extensions
+            && (ext_overrides.contains_key(FileDefaults::DIRECTORY_EMPTY)
+                || ext_overrides.contains_key(FileDefaults::DIRECTORY))
             && !has_specific_icon(file)
+            && !self.dir_is_dataless(file)
         {
             if ext_overrides.contains_key(FileDefaults::DIRECTORY_EMPTY)
                 && file.is_empty_dir_with(&self.empty_dir_probe)
@@ -774,8 +801,9 @@ impl Theme {
         None
     }
 
-    /// The theme file's entry for a file that is not a directory: by name,
-    /// then by extension, then by MIME type, then the defaults.
+    /// The theme file's entry for a file that is not a directory: cloud
+    /// override when dataless, then by name, then by extension, then by MIME
+    /// type, then the defaults.
     fn file_override<F>(
         &self,
         file: &File<'_>,
@@ -784,6 +812,28 @@ impl Theme {
     where
         F: FnOnce(&File<'_>) -> bool,
     {
+        if let Some(ref ext_overrides) = self.ui.extensions
+            && (ext_overrides.contains_key(FileDefaults::FILE_CLOUD)
+                || ext_overrides.contains_key(FileDefaults::DIRECTORY_CLOUD))
+        {
+            let dataless = if file.is_link() && matches!(self.empty_dir_probe, EmptyDirProbe::Never)
+            {
+                file.is_dataless_if_cached()
+            } else {
+                file.is_dataless()
+            };
+            if dataless {
+                if file.points_to_directory() {
+                    return ext_overrides
+                        .get(FileDefaults::DIRECTORY_CLOUD)
+                        .map(|cloud_override| (cloud_override, ThemeEntry::CloudDirectoryDefault));
+                }
+                if let Some(cloud_override) = ext_overrides.get(FileDefaults::FILE_CLOUD) {
+                    return Some((cloud_override, ThemeEntry::CloudFileDefault));
+                }
+            }
+        }
+
         if let Some(ref name_overrides) = self.ui.filenames
             && let Some(file_override) = name_overrides.get(&file.name)
         {
@@ -805,6 +855,8 @@ impl Theme {
         }
 
         if let Some(ref ext_overrides) = self.ui.extensions
+            && (ext_overrides.contains_key(FileDefaults::FILE)
+                || ext_overrides.contains_key(FileDefaults::FILE_UNKNOWN))
             && !has_specific_icon(file)
         {
             if file.ext.is_some() {
@@ -1254,9 +1306,177 @@ mod customs_test {
     #[test]
     fn test_file_defaults_constants() {
         assert_eq!(FileDefaults::DIRECTORY, ".default_directory");
+        assert_eq!(FileDefaults::DIRECTORY_CLOUD, ".default_directory_cloud");
         assert_eq!(FileDefaults::DIRECTORY_EMPTY, ".default_directory_empty");
         assert_eq!(FileDefaults::FILE, ".default_file");
+        assert_eq!(FileDefaults::FILE_CLOUD, ".default_file_cloud");
         assert_eq!(FileDefaults::FILE_UNKNOWN, ".default_file_unknown");
+    }
+
+    #[test]
+    fn dataless_theme_overrides_and_guards() {
+        let dir = tempfile::Builder::new()
+            .prefix("lez_theme_cloud_")
+            .tempdir()
+            .unwrap();
+        let file_path = dir.path().join("main.rs");
+        std::fs::write(&file_path, b"fn main() {}").unwrap();
+        let folder_path = dir.path().join("projects");
+        std::fs::create_dir(&folder_path).unwrap();
+
+        let cloud_theme = themed(
+            "filenames:\n  main.rs: {icon: {glyph: \"F\"}}\n\
+             directorynames:\n  projects: {icon: {glyph: \"N\"}}\n\
+             extensions:\n  rs: {icon: {glyph: \"R\"}}\n\
+             \x20 .default_file_cloud: {filename: {foreground: DarkGray}, icon: {glyph: \"C\", style: {foreground: Cyan}}}\n\
+             \x20 .default_directory_cloud: {filename: {foreground: DarkGray}, icon: {glyph: \"D\"}}\n\
+             \x20 .default_file: {icon: {glyph: \"X\"}}\n\
+             \x20 .default_directory: {icon: {glyph: \"Y\"}}\n",
+            None,
+            None,
+        );
+
+        let dataless_file =
+            File::from_args(file_path.clone(), None, None, false, false, false, None);
+        dataless_file.set_dataless_for_test(true);
+        let found = cloud_theme.name_override(&dataless_file).unwrap();
+        assert_eq!(found.entry, ThemeEntry::CloudFileDefault);
+        let icon = found.style.icon.unwrap();
+        assert_eq!(icon.glyph.as_deref(), Some("C"));
+        assert_eq!(icon.style, Some(Cyan.normal()));
+        assert_eq!(found.style.filename, Some(DarkGray.normal()));
+
+        let dataless_dir =
+            File::from_args(folder_path.clone(), None, None, false, false, false, None);
+        dataless_dir.set_dataless_for_test(true);
+        let found_dir = cloud_theme.name_override(&dataless_dir).unwrap();
+        assert_eq!(found_dir.entry, ThemeEntry::CloudDirectoryDefault);
+        assert_eq!(found_dir.style.icon.unwrap().glyph.as_deref(), Some("D"));
+
+        // Non-dataless entries ignore .default_*_cloud and use their normal entry.
+        let local_file = File::from_args(file_path.clone(), None, None, false, false, false, None);
+        local_file.set_dataless_for_test(false);
+        assert_eq!(
+            cloud_theme.name_override(&local_file).unwrap().entry,
+            ThemeEntry::FileName
+        );
+        let local_dir = File::from_args(folder_path.clone(), None, None, false, false, false, None);
+        local_dir.set_dataless_for_test(false);
+        assert_eq!(
+            cloud_theme.name_override(&local_dir).unwrap().entry,
+            ThemeEntry::DirectoryName
+        );
+
+        // Without .default_*_cloud, .default_file / .default_directory must not swallow dataless items.
+        let defaults_only = themed(
+            "extensions:\n  .default_file: {icon: {glyph: \"X\"}}\n\
+             \x20 .default_directory: {icon: {glyph: \"Y\"}}\n",
+            None,
+            None,
+        );
+        assert!(defaults_only.name_override(&dataless_file).is_none());
+        assert!(defaults_only.name_override(&dataless_dir).is_none());
+
+        // Without any .default_* key in extensions, has_specific_icon is never called.
+        let no_defaults = themed("extensions:\n  toml: {icon: {glyph: \"T\"}}\n", None, None);
+        let called = std::cell::Cell::new(false);
+        assert!(
+            no_defaults
+                .name_override_with(&dataless_file, |_| {
+                    called.set(true);
+                    false
+                })
+                .is_none()
+        );
+        assert!(
+            no_defaults
+                .name_override_with(&dataless_dir, |_| {
+                    called.set(true);
+                    false
+                })
+                .is_none()
+        );
+        assert!(!called.get());
+
+        // plain_colors() keeps cloud icon glyphs while stripping colours.
+        let plain = cloud_theme.ui.clone().plain_colors();
+        let entry = &plain.extensions.as_ref().unwrap()[FileDefaults::FILE_CLOUD];
+        assert_eq!(entry.filename, Some(Style::default()));
+        let icon = entry.icon.as_ref().unwrap();
+        assert_eq!(icon.glyph.as_deref(), Some("C"));
+        assert_eq!(icon.style, Some(Style::default()));
+
+        // Under EmptyDirProbe::Never, .default_directory_cloud must not stat an uncached dir.
+        let dir_ft = std::fs::symlink_metadata(&folder_path).unwrap().file_type();
+        let uncached_dir = File::from_args(
+            folder_path.clone(),
+            None,
+            None,
+            false,
+            false,
+            false,
+            Some(dir_ft),
+        );
+        let mut never_theme = themed(
+            "extensions:\n  .default_directory_cloud: {icon: {glyph: \"D\"}}\n\
+             \x20 .default_directory: {icon: {glyph: \"Y\"}}\n",
+            None,
+            None,
+        );
+        never_theme.empty_dir_probe = EmptyDirProbe::Never;
+        let _ = never_theme.name_override(&uncached_dir);
+        assert!(
+            uncached_dir.metadata.get().is_none(),
+            "EmptyDirProbe::Never must not stat directories for .default_directory_cloud"
+        );
+
+        // Under EmptyDirProbe::Auto with only .default_directory (no .default_directory_cloud),
+        // an uncached dir checks is_dataless() before falling back to .default_directory.
+        let uncached_auto = File::from_args(
+            folder_path.clone(),
+            None,
+            None,
+            false,
+            false,
+            false,
+            Some(dir_ft),
+        );
+        let auto_defaults_only = themed(
+            "extensions:\n  .default_directory: {icon: {glyph: \"Y\"}}\n",
+            None,
+            None,
+        );
+        let _ = auto_defaults_only.name_override(&uncached_auto);
+        #[cfg(target_os = "macos")]
+        assert!(
+            uncached_auto.metadata.get().is_some(),
+            "EmptyDirProbe::Auto must inspect dataless state before .default_directory fallback"
+        );
+
+        // Dereferenced symlink pointing to a dataless directory matches .default_directory_cloud,
+        // never .default_file_cloud.
+        #[cfg(unix)]
+        {
+            let link_path = dir.path().join("link_to_cloud_dir");
+            std::os::unix::fs::symlink(&folder_path, &link_path).unwrap();
+            let link = File::from_args(link_path.clone(), None, None, true, false, false, None);
+            link.dereferenced().unwrap().set_dataless_for_test(true);
+
+            let both = cloud_theme.name_override(&link).unwrap();
+            assert_eq!(both.entry, ThemeEntry::CloudDirectoryDefault);
+            assert_eq!(both.style.icon.unwrap().glyph.as_deref(), Some("D"));
+
+            let file_cloud_only = themed(
+                "extensions:\n  .default_file_cloud: {icon: {glyph: \"C\"}}\n\
+                 \x20 .default_file: {icon: {glyph: \"X\"}}\n",
+                None,
+                None,
+            );
+            assert!(
+                file_cloud_only.name_override(&link).is_none(),
+                "symlink to dataless dir must fall back to built-in cloud dir icon, not .default_file_cloud"
+            );
+        }
     }
 
     #[test]

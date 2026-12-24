@@ -109,10 +109,10 @@ When used without a value, defaults to ‘`automatic`’. An explicit value requ
 Given with `--oneline`, the later of the two decides the view. With `--grid` it makes a grid of long entries, and with `--tree` a tree of them.
 
 `-R`, `--recurse`
-: Recurse into directories.
+: Recurse into directories. On macOS, online-only cloud directories (`SF_DATALESS`) encountered below the listed root are skipped without descending or reporting `os error 11`.
 
 `-T`, `--tree`
-: Recurse into directories as a tree.
+: Recurse into directories as a tree. On macOS, online-only cloud directories (`SF_DATALESS`) encountered below the listed root are shown as leaves without descending or reporting `os error 11`.
 
 `--code[=MODE]`
 : Print a lines-of-code summary by language instead of listing files, in the spirit of tools like `tokei` and `cloc`.
@@ -175,12 +175,14 @@ The icons are Nerd Font glyphs, so the terminal has to use a Nerd Font (`https:/
 
 `automatic` or `auto` will display icons only when the standard output is connected to a real terminal; when it is redirected to a file or piped into another program, they are not used. Setting this option to ‘`always`’ causes `lez` to always display icons, while ‘`never`’ disables the use of icons.
 
+On macOS, online-only cloud files and directories (`SF_DATALESS`) show cloud icons instead of regular file/folder icons. Customize them in `theme.yml` under `extensions` with `.default_file_cloud` and `.default_directory_cloud`; see **lez_colors-explanation**(5).
+
 `--probe-empty-dirs[=WHEN]`
 : Control when `lez` probes directories (`stat` and, when link count does not settle it, a one-entry `read_dir`) to distinguish empty directories from populated ones for icons and theme `.default_directory_empty` overrides.
 
 Valid settings are ‘`always`’, ‘`automatic`’ (‘`auto`’ for short, the default), and ‘`never`’. When given without a value, defaults to ‘`always`’. Note: when providing an explicit value, an equals sign is required (`--probe-empty-dirs=WHEN`).
 
-In ‘`auto`’ mode, local filesystems are probed while remote, FUSE (such as Unraid `shfs`, `sshfs`, `s3fs`, and `bindfs`), and automount filesystems are skipped unless listed under `[icons] probe_empty_dirs_paths` in your configuration file. ‘`always`’ probes even on remote, FUSE, and automount filesystems, and ‘`never`’ skips probing everywhere. Overrides `LEZ_PROBE_EMPTY_DIRS`, `LEZ_NO_EMPTY_DIR_ICON`, and `[icons] probe_empty_dirs`.
+In ‘`auto`’ mode, local filesystems are probed while remote, FUSE (such as Unraid `shfs`, `sshfs`, `s3fs`, and `bindfs`), and automount filesystems are skipped unless listed under `[icons] probe_empty_dirs_paths` in your configuration file. ‘`always`’ probes even on remote, FUSE, and automount filesystems, and ‘`never`’ skips probing everywhere. In ‘`never`’ mode (or with `LEZ_NO_EMPTY_DIR_ICON`), per-directory `stat` calls are skipped as well, so macOS online-only cloud directories (`SF_DATALESS`) only show cloud icons when metadata is already loaded (such as in `--long`). Overrides `LEZ_PROBE_EMPTY_DIRS`, `LEZ_NO_EMPTY_DIR_ICON`, and `[icons] probe_empty_dirs`.
 
 `--quotes=WHEN`
 : When to quote file names. The default, `auto`, quotes names holding anything a shell gives a meaning to, the same characters `ls` quotes for: a space, `` ! " $ & ' ( ) * ; < = > ? [ \ ^ ` | ``, a control character, a byte that is not UTF-8, or a leading `#` or `~` (on Windows, where `\` separates paths, `\` and `[` are left bare, as are `?` and `*`, which a name there cannot hold and which appear only in a `\\?\` path prefix); `always` quotes every name; `never` quotes nothing (like `ls -N`).

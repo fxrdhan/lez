@@ -41,8 +41,10 @@ impl Icons {
     const ESLINT: char          = '\u{e655}';  // 
     const FILE: char            = '\u{f15b}';  // 
     const FILE_3D: char         = '\u{f01a7}'; // 󰆧
+    const FILE_CLOUD: char      = '\u{f102a}'; // 󱀪
     const FOLDER: char          = '\u{e5ff}';  // 
     const FOLDER_BUILD: char    = '\u{f19fc}'; // 󱧼
+    const FOLDER_CLOUD: char    = '\u{f0163}'; // 󰅣
     const FOLDER_CONFIG: char   = '\u{e5fc}';  // 
     const FOLDER_CONTACTS: char = '\u{f024c}'; // 󰉌
     const FOLDER_DESKTOP: char  = '\u{f108}';  // 
@@ -1363,12 +1365,16 @@ pub enum IconSource {
     /// A directory rendered with the regular folder icon because it lies on a
     /// remote, FUSE, or automount filesystem in `auto` mode.
     DirectoryRemoteSkipped,
+    /// An online-only cloud directory (`SF_DATALESS` on macOS).
+    DatalessDirectory,
     /// A file known by its whole name, such as `Makefile`.
     FileName,
     Extension,
     MimeType,
     /// A file whose MIME type is only known by its kind, such as `image`.
     MimeCategory,
+    /// An online-only cloud file (`SF_DATALESS` on macOS).
+    DatalessFile,
     /// A file with an extension no table knows.
     File,
     /// A file with no extension, that no table knows.
@@ -1378,7 +1384,14 @@ pub enum IconSource {
 /// The icon for a file, and which table it came from.
 pub fn icon_with_source(file: &File<'_>, empty_dir_probe: &EmptyDirProbe) -> (char, IconSource) {
     if file.points_to_directory() {
-        if let Some(icon) = special_dir_icon(file) {
+        let is_dataless = if matches!(empty_dir_probe, EmptyDirProbe::Never) {
+            file.is_dataless_if_cached()
+        } else {
+            file.is_dataless()
+        };
+        if is_dataless {
+            (Icons::FOLDER_CLOUD, IconSource::DatalessDirectory)
+        } else if let Some(icon) = special_dir_icon(file) {
             (icon, IconSource::SpecialDirectory)
         } else if let Some(icon) = DIRECTORY_ICONS.get(file.name.as_str()) {
             (*icon, IconSource::DirectoryName)
@@ -1396,6 +1409,8 @@ pub fn icon_with_source(file: &File<'_>, empty_dir_probe: &EmptyDirProbe) -> (ch
         } else {
             (Icons::FOLDER, IconSource::Directory)
         }
+    } else if file.is_dataless() {
+        (Icons::FILE_CLOUD, IconSource::DatalessFile)
     } else if let Some(icon) = FILENAME_ICONS.get(file.name.as_str()) {
         (*icon, IconSource::FileName)
     } else if let Some(icon) = file
@@ -1562,5 +1577,83 @@ mod test {
         assert_eq!(MIME_WILDCARD_ICONS.get("video"), Some(&Icons::VIDEO));
         assert_eq!(MIME_WILDCARD_ICONS.get("audio"), Some(&Icons::AUDIO));
         assert_eq!(MIME_WILDCARD_ICONS.get("font"), Some(&Icons::FONT));
+    }
+
+    #[test]
+    fn dataless_entries_override_builtin_icons_and_skip_empty_probe() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_icons_dataless_")
+            .tempdir()
+            .unwrap();
+        for name in ["report.pdf", "Makefile", "noext", "plain.unknownext"] {
+            let p = temp.path().join(name);
+            std::fs::write(&p, b"").unwrap();
+            let file = File::from_args(p, None, None, false, false, false, None);
+            file.set_dataless_for_test(true);
+            assert_eq!(
+                icon_with_source(&file, &EmptyDirProbe::Always),
+                (Icons::FILE_CLOUD, IconSource::DatalessFile),
+                "{name}"
+            );
+            assert!(has_specific_icon(&file), "{name}");
+        }
+
+        for name in ["cloud_empty", "src"] {
+            let p = temp.path().join(name);
+            std::fs::create_dir(&p).unwrap();
+            let dir = File::from_args(p, None, None, false, false, false, None);
+            dir.set_dataless_for_test(true);
+            assert_eq!(
+                icon_with_source(&dir, &EmptyDirProbe::Always),
+                (Icons::FOLDER_CLOUD, IconSource::DatalessDirectory),
+                "{name}"
+            );
+            assert!(has_specific_icon(&dir), "{name}");
+        }
+
+        let local_pdf = temp.path().join("local.pdf");
+        std::fs::write(&local_pdf, b"").unwrap();
+        let local = File::from_args(local_pdf, None, None, false, false, false, None);
+        assert_eq!(
+            icon_with_source(&local, &EmptyDirProbe::Never),
+            (Icons::PDF, IconSource::Extension)
+        );
+
+        let local_dir_path = temp.path().join("uncached_dir");
+        std::fs::create_dir(&local_dir_path).unwrap();
+        let dir_ft = std::fs::symlink_metadata(&local_dir_path)
+            .unwrap()
+            .file_type();
+        let local_dir = File::from_args(
+            local_dir_path,
+            None,
+            None,
+            false,
+            false,
+            false,
+            Some(dir_ft),
+        );
+        assert_eq!(
+            icon_with_source(&local_dir, &EmptyDirProbe::Never),
+            (Icons::FOLDER, IconSource::DirectoryNotProbed)
+        );
+        assert!(
+            local_dir.metadata.get().is_none(),
+            "EmptyDirProbe::Never must not stat directories"
+        );
+
+        #[cfg(unix)]
+        {
+            let target = temp.path().join("target.pdf");
+            std::fs::write(&target, b"").unwrap();
+            let link_path = temp.path().join("link.pdf");
+            std::os::unix::fs::symlink(&target, &link_path).unwrap();
+            let link = File::from_args(link_path, None, None, false, false, false, None);
+            link.set_dataless_for_test(false);
+            assert_eq!(
+                icon_with_source(&link, &EmptyDirProbe::Never),
+                (Icons::PDF, IconSource::Extension)
+            );
+        }
     }
 }
