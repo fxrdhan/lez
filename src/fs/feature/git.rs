@@ -464,32 +464,58 @@ impl GitRepo {
         dir: &Path,
         file: &Path,
     ) -> f::Git {
-        if self.ignored_by_rules(repo, dir) {
+        if prefix_lookup || !is_unreported(result) {
             return result;
         }
 
-        self.rescue_unreported_ignore(repo, result, prefix_lookup, file)
+        let file_path = reorient(file);
+        let dir_path = reorient_parent_dir(dir, file, &file_path);
+        if self.ignored_by_rules_reoriented(repo, &dir_path)
+            || !self.ignored_by_rules_reoriented(repo, &file_path)
+        {
+            return result;
+        }
+
+        f::Git {
+            unstaged: f::GitStatus::Ignored,
+            ..result
+        }
     }
 
     /// Whether Git's ignore rules cover this path. Only untracked paths
-    /// qualify: Git never ignores a file that is in the index, however well
-    /// it matches a pattern.
+    /// qualify: Git never ignores a file that is in the index, nor a
+    /// directory holding one, however well it matches a pattern.
     fn ignored_by_rules(&self, repo: &git2::Repository, path: &Path) -> bool {
-        let path = reorient(path);
+        self.ignored_by_rules_reoriented(repo, &reorient(path))
+    }
+
+    fn ignored_by_rules_reoriented(&self, repo: &git2::Repository, path: &Path) -> bool {
         let Ok(relative) = path.strip_prefix(&self.workdir_canonical) else {
             return false;
         };
-        if relative.as_os_str().is_empty() {
+        let Some((clean, mut dir_prefix)) = normalize_index_path(relative) else {
             return false;
-        }
-        if repo
-            .index()
-            .is_ok_and(|index| index.get_path(relative, 0).is_some())
+        };
+        let index = repo.index().ok();
+        if let Some(ref index) = index
+            && index.get_path(&clean, 0).is_some()
         {
             return false;
         }
+        if !repo.is_path_ignored(&clean).unwrap_or(false) {
+            return false;
+        }
+        if let Some(ref index) = index {
+            if index.conflict_get(&clean).is_ok() {
+                return false;
+            }
+            dir_prefix.push(b'/');
+            if index.find_prefix(dir_prefix).is_ok() {
+                return false;
+            }
+        }
 
-        repo.is_path_ignored(relative).unwrap_or(false)
+        true
     }
 
     /// The absolute paths of every listing that resolved to this repository:
@@ -716,8 +742,8 @@ impl Git {
     }
 
     fn child_status(&self, dir: &Path, file: &Path, prefix_lookup: bool) -> f::Git {
-        let dir_path = reorient(dir);
         let path = reorient(file);
+        let dir_path = reorient_parent_dir(dir, file, &path);
 
         let s = self
             .statuses
@@ -840,6 +866,35 @@ fn reorient(path: &Path) -> PathBuf {
     }
 }
 
+/// Canonicalizes `dir` (following a directory symlink at the leaf too, unlike
+/// `reorient`), reusing `reoriented_file.parent()` when `file` is a direct
+/// child of `dir` to avoid an extra `canonicalize` syscall.
+fn reorient_parent_dir(dir: &Path, file: &Path, reoriented_file: &Path) -> PathBuf {
+    if file.parent() == Some(dir)
+        && let Some(parent) = reoriented_file.parent()
+    {
+        return parent.to_path_buf();
+    }
+
+    let full_path = match std::env::current_dir() {
+        Ok(cwd) => cwd.join(dir),
+        Err(_) => Path::new(".").join(dir),
+    };
+    let p = full_path.canonicalize().unwrap_or(full_path);
+
+    #[cfg(windows)]
+    {
+        match p.to_str() {
+            Some(text) => PathBuf::from(text.trim_start_matches(r"\\?\")),
+            None => p,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        p
+    }
+}
+
 /// The character to display if the file has been modified, but not staged.
 fn working_tree_status(status: git2::Status) -> f::GitStatus {
     #[rustfmt::skip]
@@ -860,6 +915,34 @@ fn working_tree_status(status: git2::Status) -> f::GitStatus {
 /// the index before it answers.
 fn is_unreported(status: f::Git) -> bool {
     status.staged == f::GitStatus::NotModified && status.unstaged == f::GitStatus::NotModified
+}
+
+/// Normalizes a repo-relative path into a clean `PathBuf` (safe for
+/// `git2::Index::get_path`) and its slash-separated byte representation for
+/// `git2::Index::find_prefix`.
+fn normalize_index_path(relative: &Path) -> Option<(PathBuf, Vec<u8>)> {
+    let mut clean = PathBuf::new();
+    let mut prefix = Vec::new();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(part) => {
+                let bytes = part.as_encoded_bytes();
+                if bytes.contains(&0) {
+                    return None;
+                }
+                #[cfg(windows)]
+                part.to_str()?;
+                clean.push(part);
+                if !prefix.is_empty() {
+                    prefix.push(b'/');
+                }
+                prefix.extend_from_slice(bytes);
+            }
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!prefix.is_empty()).then_some((clean, prefix))
 }
 
 /// The character to display if the file has been modified and the change
