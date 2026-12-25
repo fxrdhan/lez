@@ -102,5 +102,18 @@ mod test {
 
         let cell = nodump.render(Style::default(), FlagsFormat::Short);
         assert_eq!(*cell.width, "nodump".len());
+
+        #[cfg(target_os = "macos")]
+        {
+            use crate::fs::SF_DATALESS;
+            assert_eq!(
+                f::Flags(SF_DATALESS).render_json(FlagsFormat::Long),
+                Some("dataless".to_owned())
+            );
+            assert_eq!(
+                f::Flags(SF_DATALESS | libc::UF_COMPRESSED).render_json(FlagsFormat::Long),
+                Some("compressed,dataless".to_owned())
+            );
+        }
     }
 }

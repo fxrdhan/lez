@@ -52,8 +52,10 @@ extensions:
   nix: {icon: {glyph: ❄, style: {foreground: White}}}
   # Default fallback icon overrides for unmapped files and directories
   .default_file: {icon: {glyph: 📄}}
+  .default_file_cloud: {icon: {glyph: "\U000F102A"}}
   .default_file_unknown: {icon: {glyph: ❓}}
   .default_directory: {icon: {glyph: 📁}}
+  .default_directory_cloud: {icon: {glyph: "\U000F0163"}}
   .default_directory_empty: {icon: {glyph: 📂}}
 git:
   # Customize Git status styling and custom indicator glyphs

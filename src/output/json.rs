@@ -362,6 +362,35 @@ impl<'a> Render<'a> {
         (OrderedMap(entries), exit_status)
     }
 
+    fn partition_child_dirs<'dir>(
+        &self,
+        child_dir_files: Vec<File<'dir>>,
+        leaf_files: &mut Vec<File<'dir>>,
+        policy: &TraversalPolicy<'_>,
+        next_ancestors: &AncestorSet,
+    ) -> (Vec<Dir>, bool) {
+        let mut child_dirs = Vec::new();
+        let mut kept_pruned_dirs = false;
+        for f in child_dir_files {
+            if next_ancestors.contains_cycle(&f) {
+                debug!("Skipping symlink cycle for {:?}", f.path);
+                continue;
+            }
+            if policy.is_pruned_submodule(&f)
+                || next_ancestors.crosses_filesystem(&f)
+                || policy.is_pruned_dataless(&f)
+            {
+                if !self.file_filter.flags.contains(&FileFilterFlags::OnlyFiles) {
+                    leaf_files.push(f);
+                    kept_pruned_dirs = true;
+                }
+                continue;
+            }
+            child_dirs.push(f.to_dir());
+        }
+        (child_dirs, kept_pruned_dirs)
+    }
+
     fn build_recursive_directories<E: Write>(
         &self,
         dirs: &mut [Dir],
@@ -403,6 +432,16 @@ impl<'a> Render<'a> {
 
             let dir_r = match dir.read() {
                 Ok(r) => r,
+                Err(e) if depth > 0 && crate::fs::traversal::is_dataless_deadlock(&e) => {
+                    entries.push((
+                        key,
+                        JsonDirNode {
+                            files: JsonFiles::Short(Vec::new()),
+                            directories: Some(OrderedMap(Vec::new())),
+                        },
+                    ));
+                    continue;
+                }
                 Err(e) => {
                     let status = report_dir_read_error(&dir_path, &e, err);
                     if status == crate::exits::PERMISSION_DENIED
@@ -440,27 +479,17 @@ impl<'a> Render<'a> {
 
             let node = if let Some(recurse_opts) = recurse_opts {
                 if !recurse_opts.is_too_deep(child_depth) {
-                    let mut child_dirs = Vec::new();
                     let mut next_ancestors = ancestors.with_dir(&dir_path);
                     if depth == 0 {
                         next_ancestors.set_root_dev(&dir_path);
                     }
 
-                    let mut kept_pruned_dirs = false;
-                    for f in child_dir_files {
-                        if next_ancestors.contains_cycle(&f) {
-                            debug!("Skipping symlink cycle for {:?}", f.path);
-                            continue;
-                        }
-                        if policy.is_pruned_submodule(&f) || next_ancestors.crosses_filesystem(&f) {
-                            if !self.file_filter.flags.contains(&FileFilterFlags::OnlyFiles) {
-                                leaf_files.push(f);
-                                kept_pruned_dirs = true;
-                            }
-                            continue;
-                        }
-                        child_dirs.push(f.to_dir());
-                    }
+                    let (mut child_dirs, kept_pruned_dirs) = self.partition_child_dirs(
+                        child_dir_files,
+                        &mut leaf_files,
+                        &policy,
+                        &next_ancestors,
+                    );
                     if kept_pruned_dirs {
                         self.file_filter.sort_files(&mut leaf_files);
                     }
@@ -699,7 +728,7 @@ impl<'a> JsonFileObject<'a> {
     fn subdir_git_repo(&self, file: &File<'_>, status: bool) -> f::SubdirGitRepo {
         debug!("Getting subdir repo status for path {:?}", file.path);
 
-        if file.is_directory() && !file.is_git_dir() {
+        if file.is_directory() && !file.is_git_dir() && !file.is_dataless() {
             return f::SubdirGitRepo::from_path(&file.path, status);
         }
         f::SubdirGitRepo::default()
@@ -796,5 +825,152 @@ mod tests {
         assert_eq!(code, crate::exits::RUNTIME_ERROR);
         let msg = String::from_utf8(err_buf).unwrap();
         assert!(msg.contains("/broken: disk error"));
+    }
+
+    #[test]
+    fn recursive_json_prunes_dataless_child_into_files_and_skips_git_repo_probe() {
+        use crate::fs::DotFilter;
+        use crate::fs::dir_action::{DirAction, RecurseOptions};
+        use crate::fs::filter::{GitIgnore, IgnoreCacheDir, IgnorePatterns, SortCase, SortField};
+        use crate::fs::hidden_count::WarnHiddenMode;
+        use crate::output::file_name::{
+            Absolute, Classify, EmbedHyperlinks, Options as FileNameOptions, QuoteStyle, ShowIcons,
+            ShowSymlinkTargets,
+        };
+        use crate::output::table::{
+            AllocatedSizeMode, Columns, FlagsFormat, GroupFormat, SizeFormat, TimeTypes, UserFormat,
+        };
+        use crate::output::time::{TimeContext, TimeFormat};
+        use crate::output::{Mode, TerminalWidth, View};
+
+        let dir = tempfile::Builder::new()
+            .prefix("lez_json_dataless_")
+            .tempdir()
+            .unwrap();
+        let cloud_dir = dir.path().join("cloud_repo");
+        std::fs::create_dir_all(cloud_dir.join(".git")).unwrap();
+        let local_dir = dir.path().join("local_dir");
+        std::fs::create_dir(&local_dir).unwrap();
+
+        let cloud_file = File::from_args(cloud_dir, None, None, false, false, false, None);
+        cloud_file.set_dataless_for_test(true);
+        let local_file = File::from_args(local_dir, None, None, false, false, false, None);
+
+        let filter = FileFilter {
+            sort_field: SortField::Name(SortCase::AaBbCc),
+            flags: vec![],
+            dot_filter: DotFilter::JustFiles,
+            ignore_patterns: IgnorePatterns::empty(),
+            ignore_cachedir: IgnoreCacheDir::Off,
+            warn_hidden: WarnHiddenMode::default(),
+            ignore_submodule_contents: false,
+            include_patterns: IgnorePatterns::empty(),
+            ignore_patterns_caseins: IgnorePatterns::empty_insensitive(),
+            git_ignore: GitIgnore::Off,
+            since: None,
+            no_symlinks: false,
+            show_symlinks: false,
+            no_system: false,
+            no_hidden_attrib: false,
+            no_hidden_links: false,
+            collator: None,
+            is_explicit_sort: false,
+        };
+        let env = Environment::for_tests(
+            locale::Numeric::english(),
+            TimeContext::utc_fixed(jiff::Timestamp::UNIX_EPOCH),
+        );
+        let file_style = FileNameOptions {
+            classify: Classify::JustFilenames,
+            show_icons: ShowIcons::Never,
+            quote_style: QuoteStyle::Never,
+            embed_hyperlinks: EmbedHyperlinks::Never,
+            absolute: Absolute::Off,
+            short_nix: false,
+            show_symlink_targets: ShowSymlinkTargets::ShowSymlinkTargets,
+            is_a_tty: false,
+            empty_dir_probe: crate::fs::EmptyDirProbe::Auto,
+            wsl_distro: None,
+            pathext: None,
+        };
+        let view = View {
+            mode: Mode::Json(Options { details: None }),
+            width: TerminalWidth::Set(80),
+            file_style,
+            deref_links: false,
+            follow_links: false,
+            one_file_system: false,
+            total_size: false,
+            total_entries: false,
+            summary: false,
+            mime_read_contents: false,
+        };
+        let opts = Options { details: None };
+        let dir_action = DirAction::Recurse(RecurseOptions {
+            tree: true,
+            max_depth: None,
+        });
+        let render = Render::new(None, &opts, true, &filter, &dir_action, &view, &env);
+        let policy = render.traversal_policy(true);
+        let ancestors = AncestorSet::new(false);
+        let mut leaf_files = Vec::new();
+        let (child_dirs, kept) = render.partition_child_dirs(
+            vec![cloud_file, local_file],
+            &mut leaf_files,
+            &policy,
+            &ancestors,
+        );
+        assert!(kept);
+        assert_eq!(leaf_files.len(), 1);
+        assert_eq!(leaf_files[0].name, "cloud_repo");
+        assert_eq!(child_dirs.len(), 1);
+        assert_eq!(
+            child_dirs[0].path.file_name().and_then(|n| n.to_str()),
+            Some("local_dir")
+        );
+
+        let table_opts = TableOptions {
+            size_format: SizeFormat::JustBytes,
+            size_digits: 0,
+            percent_digits: 1,
+            time_format: TimeFormat::LongISO,
+            user_format: UserFormat::Numeric,
+            group_format: GroupFormat::Regular,
+            owner_width: None,
+            flags_format: FlagsFormat::Short,
+            allocated_size_mode: AllocatedSizeMode::Bytes,
+            columns: Columns {
+                time_types: TimeTypes::default(),
+                inode: false,
+                links: false,
+                blocksize: false,
+                group: false,
+                git: false,
+                git_glyphs: false,
+                subdir_git_repos: true,
+                subdir_git_repos_no_stat: false,
+                octal: false,
+                security_context: false,
+                file_flags: false,
+                permissions: false,
+                filesize: false,
+                user: false,
+                language: false,
+                loc: None,
+            },
+            use_utc: true,
+            spaces: 2,
+        };
+        let obj = JsonFileObject {
+            internal: Vec::new(),
+            options: &table_opts,
+            git: None,
+            code_loc: None,
+            target: None,
+        };
+        assert_eq!(
+            obj.subdir_git_repo(&leaf_files[0], true),
+            f::SubdirGitRepo::default()
+        );
     }
 }

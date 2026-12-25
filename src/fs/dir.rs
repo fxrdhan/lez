@@ -216,6 +216,9 @@ impl Dir {
             None,
         ) {
             if file.is_directory() {
+                if file.is_dataless() {
+                    continue;
+                }
                 #[cfg(unix)]
                 let is_unvisited = file.metadata().is_ok_and(|md| {
                     root_dev.is_none_or(|rd| md.dev() == rd) && visited.insert((md.dev(), md.ino()))

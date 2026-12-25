@@ -193,6 +193,7 @@ fn codes(style: Style) -> String {
 fn entry_name(entry: ThemeEntry, file: &File<'_>) -> String {
     match entry {
         ThemeEntry::DirectoryName => format!("`directorynames` entry `{}`", file.name),
+        ThemeEntry::CloudDirectoryDefault => "`.default_directory_cloud` entry".into(),
         ThemeEntry::EmptyDirectoryDefault => "`.default_directory_empty` entry".into(),
         ThemeEntry::DirectoryDefault => "`.default_directory` entry".into(),
         ThemeEntry::FileName => format!("`filenames` entry `{}`", file.name),
@@ -204,6 +205,7 @@ fn entry_name(entry: ThemeEntry, file: &File<'_>) -> String {
             "`mimetypes` entry `{}`",
             file.mimetype().unwrap_or_default()
         ),
+        ThemeEntry::CloudFileDefault => "`.default_file_cloud` entry".into(),
         ThemeEntry::FileDefault => "`.default_file` entry".into(),
         ThemeEntry::FileUnknownDefault => "`.default_file_unknown` entry".into(),
     }
@@ -244,6 +246,9 @@ fn icon_source(source: IconSource, file: &File<'_>) -> String {
         IconSource::DirectoryRemoteSkipped => {
             "the built-in directory icon (empty-directory probing skipped on remote/FUSE/automount filesystem)".into()
         }
+        IconSource::DatalessDirectory => {
+            "the built-in icon for an online-only cloud directory".into()
+        }
         IconSource::FileName => format!("the built-in icon for files named `{}`", file.name),
         IconSource::Extension => format!(
             "the built-in icon for the extension `{}`",
@@ -260,7 +265,112 @@ fn icon_source(source: IconSource, file: &File<'_>) -> String {
                 .map(|(kind, _)| kind)
                 .unwrap_or_default()
         ),
+        IconSource::DatalessFile => "the built-in icon for an online-only cloud file".into(),
         IconSource::File => "the built-in file icon".into(),
         IconSource::FileWithoutExtension => "the built-in icon for a file with no extension".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::color_scale::ColorScaleOptions;
+    use crate::theme::config::ThemeConfig;
+    use crate::theme::{Definitions, Options as ThemeOptions, UseColours};
+
+    #[test]
+    fn explains_builtin_and_themed_dataless_entries() {
+        let dir = tempfile::Builder::new()
+            .prefix("lez_explain_dataless_")
+            .tempdir()
+            .unwrap();
+        let file_path = dir.path().join("report.pdf");
+        std::fs::write(&file_path, b"").unwrap();
+        let folder_path = dir.path().join("cloud_dir");
+        std::fs::create_dir(&folder_path).unwrap();
+
+        let dataless_file =
+            File::from_args(file_path.clone(), None, None, false, false, false, None);
+        dataless_file.set_dataless_for_test(true);
+        let dataless_dir =
+            File::from_args(folder_path.clone(), None, None, false, false, false, None);
+        dataless_dir.set_dataless_for_test(true);
+
+        let default_theme = ThemeOptions {
+            use_colours: UseColours::Always,
+            colour_scale: ColorScaleOptions::default(),
+            definitions: Definitions::default(),
+            theme_config: None,
+        }
+        .to_theme(true);
+        let file_style = FileStyle::default();
+        let opts = Options {
+            colours_var: "LEZ_COLORS",
+        };
+        let mut out = Vec::new();
+        Render {
+            files: vec![dataless_file, dataless_dir],
+            theme: &default_theme,
+            file_style: &file_style,
+            opts: &opts,
+        }
+        .render(&mut out)
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains(
+                "\u{f102a} (U+F102A), from the built-in icon for an online-only cloud file"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "\u{f0163} (U+F0163), from the built-in icon for an online-only cloud directory"
+            ),
+            "{text}"
+        );
+
+        let theme_path = dir.path().join("theme.yml");
+        std::fs::write(
+            &theme_path,
+            "extensions:\n\
+             \x20 .default_file_cloud: {icon: {glyph: C, style: {foreground: Cyan}}}\n\
+             \x20 .default_directory_cloud: {icon: {glyph: D, style: {foreground: Blue}}}\n",
+        )
+        .unwrap();
+        let custom_theme = ThemeOptions {
+            use_colours: UseColours::Always,
+            colour_scale: ColorScaleOptions::default(),
+            definitions: Definitions::default(),
+            theme_config: Some(ThemeConfig::from_path(theme_path)),
+        }
+        .to_theme(true);
+        let themed_file = File::from_args(file_path, None, None, false, false, false, None);
+        themed_file.set_dataless_for_test(true);
+        let themed_dir = File::from_args(folder_path, None, None, false, false, false, None);
+        themed_dir.set_dataless_for_test(true);
+
+        let mut themed_out = Vec::new();
+        Render {
+            files: vec![themed_file, themed_dir],
+            theme: &custom_theme,
+            file_style: &file_style,
+            opts: &opts,
+        }
+        .render(&mut themed_out)
+        .unwrap();
+        let themed_text = String::from_utf8(themed_out).unwrap();
+        assert!(
+            themed_text.contains(
+                "C (U+0043), from the theme file's `.default_file_cloud` entry, coloured 36 by the theme file's `.default_file_cloud` entry"
+            ),
+            "{themed_text}"
+        );
+        assert!(
+            themed_text.contains(
+                "D (U+0044), from the theme file's `.default_directory_cloud` entry, coloured 34 by the theme file's `.default_directory_cloud` entry"
+            ),
+            "{themed_text}"
+        );
     }
 }

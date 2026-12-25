@@ -758,6 +758,20 @@ where
     count_jobs(jobs)
 }
 
+/// Returns whether `meta` carries macOS `SF_DATALESS` (kept local to `loc`
+/// so `loc` and `fs` stay independent per ADR-0001).
+#[cfg(target_os = "macos")]
+fn is_dataless_meta(meta: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    meta.st_flags() & SF_DATALESS != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_dataless_meta(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// Immutable policy for one recursive LOC collection pass.
 struct CollectCtx<'a, F> {
     is_ignored: &'a F,
@@ -772,6 +786,7 @@ impl<F: Fn(&Path) -> bool> CollectCtx<'_, F> {
         path: &Path,
         canon_dir: Option<&Path>,
         file_type: std::fs::FileType,
+        is_root: bool,
         jobs: &mut Vec<(PathBuf, &'static Language)>,
     ) {
         if let Some(f) = self.filter {
@@ -795,6 +810,7 @@ impl<F: Fn(&Path) -> bool> CollectCtx<'_, F> {
                 && self.filter.is_none_or(|f| !f.no_symlinks())
                 && let Ok(meta) = std::fs::metadata(path)
                 && meta.is_file()
+                && !is_dataless_meta(&meta)
             {
                 if let Some(f) = self.filter
                     && f.has_since_filter()
@@ -818,13 +834,22 @@ impl<F: Fn(&Path) -> bool> CollectCtx<'_, F> {
         }
 
         if file_type.is_file() {
-            if let Some(f) = self.filter
-                && f.has_since_filter()
-            {
+            let needs_since = self.filter.is_some_and(PathFilter::has_since_filter);
+            #[cfg(target_os = "macos")]
+            let needs_meta = true;
+            #[cfg(not(target_os = "macos"))]
+            let needs_meta = needs_since;
+            if needs_meta {
                 let Ok(meta) = std::fs::metadata(path) else {
                     return;
                 };
-                if !f.matches_since_metadata(&meta) {
+                if is_dataless_meta(&meta) {
+                    return;
+                }
+                if needs_since
+                    && let Some(f) = self.filter
+                    && !f.matches_since_metadata(&meta)
+                {
                     return;
                 }
             }
@@ -835,6 +860,12 @@ impl<F: Fn(&Path) -> bool> CollectCtx<'_, F> {
         }
 
         if file_type.is_dir() {
+            #[cfg(target_os = "macos")]
+            if !is_root && std::fs::symlink_metadata(path).is_ok_and(|m| is_dataless_meta(&m)) {
+                return;
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = is_root;
             let Ok(entries) = std::fs::read_dir(path) else {
                 return;
             };
@@ -886,7 +917,7 @@ impl<F: Fn(&Path) -> bool> CollectCtx<'_, F> {
                 // `DirEntry::file_type` does not follow symlinks, so when
                 // `child_ft.is_dir()` is true, `child_canon` is already the
                 // subdirectory's canonical path.
-                self.collect_entry(&child, child_canon.as_deref(), child_ft, jobs);
+                self.collect_entry(&child, child_canon.as_deref(), child_ft, false, jobs);
             }
         }
     }
@@ -907,6 +938,9 @@ fn collect_jobs<F>(
     let Ok(meta) = std::fs::metadata(path) else {
         return;
     };
+    if meta.is_file() && is_dataless_meta(&meta) {
+        return;
+    }
     if is_ignored(path) {
         return;
     }
@@ -916,7 +950,7 @@ fn collect_jobs<F>(
         filter,
         deref_links,
     };
-    ctx.collect_entry(path, None, meta.file_type(), jobs);
+    ctx.collect_entry(path, None, meta.file_type(), true, jobs);
 }
 
 /// Count the given `roots`, respecting a repository’s `.gitignore` if the
@@ -959,6 +993,9 @@ pub fn count_roots_filtered(
         // `--git-ignore`, so count them directly without discovering a Git
         // repository or opening its index for each argument.
         if !meta.is_dir() {
+            if meta.is_file() && is_dataless_meta(&meta) {
+                continue;
+            }
             if is_link {
                 // Respect `--no-symlinks` on explicit file symlinks too, and
                 // classify them via `collect_entry`'s symlink branch so target
@@ -972,7 +1009,7 @@ pub fn count_roots_filtered(
                     filter,
                     deref_links: true,
                 };
-                ctx.collect_entry(root, None, sym_ft, &mut jobs);
+                ctx.collect_entry(root, None, sym_ft, true, &mut jobs);
             } else {
                 let ctx = CollectCtx {
                     is_ignored: &never_ignored,
@@ -980,7 +1017,7 @@ pub fn count_roots_filtered(
                     filter,
                     deref_links,
                 };
-                ctx.collect_entry(root, None, meta.file_type(), &mut jobs);
+                ctx.collect_entry(root, None, meta.file_type(), true, &mut jobs);
             }
             continue;
         }
@@ -1019,7 +1056,7 @@ pub fn count_roots_filtered(
                     filter,
                     deref_links,
                 };
-                ctx.collect_entry(root, Some(&dir_canon), meta.file_type(), &mut jobs);
+                ctx.collect_entry(root, Some(&dir_canon), meta.file_type(), true, &mut jobs);
             } else {
                 let ctx = CollectCtx {
                     is_ignored: &is_ignored,
@@ -1027,7 +1064,7 @@ pub fn count_roots_filtered(
                     filter,
                     deref_links,
                 };
-                ctx.collect_entry(root, Some(&dir_canon), meta.file_type(), &mut jobs);
+                ctx.collect_entry(root, Some(&dir_canon), meta.file_type(), true, &mut jobs);
             }
             continue;
         }
@@ -1037,7 +1074,7 @@ pub fn count_roots_filtered(
             filter,
             deref_links,
         };
-        ctx.collect_entry(root, None, meta.file_type(), &mut jobs);
+        ctx.collect_entry(root, None, meta.file_type(), true, &mut jobs);
     }
     let mut seen = std::collections::HashSet::new();
     jobs.retain(|(path, _)| {
@@ -2039,5 +2076,79 @@ mod test {
             unified.lines,
             unified.code + unified.comments + unified.blanks
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn since_filter_follows_explicit_cli_symlink_targets() {
+        use std::time::{Duration, SystemTime};
+
+        struct SinceOnly(SystemTime);
+        impl PathFilter for SinceOnly {
+            fn is_ignored_path(&self, _path: &Path, _name: &str) -> bool {
+                false
+            }
+            fn only_dirs(&self) -> bool {
+                false
+            }
+            fn no_symlinks(&self) -> bool {
+                false
+            }
+            fn has_since_filter(&self) -> bool {
+                true
+            }
+            fn matches_since_metadata(&self, metadata: &std::fs::Metadata) -> bool {
+                metadata.modified().is_ok_and(|m| m >= self.0)
+            }
+        }
+
+        let dir = tempfile::Builder::new()
+            .prefix("lez_loc_since_symlink_")
+            .tempdir()
+            .unwrap();
+        let fresh = dir.path().join("fresh.rs");
+        let old = dir.path().join("old.rs");
+        std::fs::write(&fresh, "fn fresh() {}\n").unwrap();
+        std::fs::write(&old, "fn old() {}\n").unwrap();
+
+        let ten_days_ago = SystemTime::now() - Duration::from_secs(10 * 24 * 60 * 60);
+        std::fs::File::open(&old)
+            .unwrap()
+            .set_modified(ten_days_ago)
+            .unwrap();
+
+        let old_link = dir.path().join("old_link.rs");
+        let fresh_link = dir.path().join("fresh_link.rs");
+        std::os::unix::fs::symlink(&fresh, &old_link).unwrap();
+        std::os::unix::fs::symlink(&old, &fresh_link).unwrap();
+
+        // Give `old_link.rs` an old symlink mtime so reading symlink_metadata would reject it.
+        let status = std::process::Command::new("touch")
+            .args(["-h", "-t", "202001010000"])
+            .arg(&old_link)
+            .status()
+            .expect("touch symlink");
+        assert!(status.success());
+
+        let cutoff = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+        let filter = SinceOnly(cutoff);
+
+        let report_fresh = count_roots_filtered(
+            std::slice::from_ref(&old_link),
+            false,
+            Some(&filter),
+            false,
+            false,
+        );
+        assert_eq!(report_fresh.total_physical_files, 1);
+
+        let report_old = count_roots_filtered(
+            std::slice::from_ref(&fresh_link),
+            false,
+            Some(&filter),
+            false,
+            false,
+        );
+        assert_eq!(report_old.total_physical_files, 0);
     }
 }

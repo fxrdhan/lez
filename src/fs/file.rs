@@ -122,6 +122,43 @@ const EMPTY_DIR_NO: u8 = 1;
 /// `is_empty_dir` was worked out and the answer was yes.
 const EMPTY_DIR_YES: u8 = 2;
 
+/// `is_dataless` has not been worked out yet.
+const DATALESS_UNKNOWN: u8 = 0;
+/// `is_dataless` was worked out and the answer was no.
+const DATALESS_NO: u8 = 1;
+/// `is_dataless` was worked out and the answer was yes.
+const DATALESS_YES: u8 = 2;
+
+/// macOS synthetic file flag (`SF_DATALESS`) marking online-only cloud
+/// placeholders (iCloud Drive, FileProvider mounts such as Google Drive,
+/// OneDrive, Dropbox). Defined in `<sys/stat.h>` under `SF_SYNTHETIC` and
+/// not exported by `libc` 0.2.192.
+pub const SF_DATALESS: u32 = 0x4000_0000;
+
+/// Returns whether a BSD `st_flags` bitmask carries [`SF_DATALESS`].
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[must_use]
+pub(crate) const fn is_dataless_flags(flags: u32) -> bool {
+    flags & SF_DATALESS != 0
+}
+
+/// Returns whether the filesystem entry at `path` itself (without following
+/// symlinks) carries [`SF_DATALESS`] on macOS. Always `false` elsewhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[must_use]
+pub fn is_path_dataless(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        std::fs::symlink_metadata(path).is_ok_and(|md| is_dataless_flags(md.st_flags()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// How many links a chain may pass through before it is treated as broken.
 ///
 /// macOS refuses to resolve a path through more than 32 links (Linux allows
@@ -218,6 +255,10 @@ pub struct File<'dir> {
     ///
     /// An atomic tri-state byte (EMPTY_DIR_UNKNOWN, EMPTY_DIR_NO, EMPTY_DIR_YES).
     is_empty_dir: AtomicU8,
+
+    /// Whether this entry carries macOS `SF_DATALESS` (online-only cloud file
+    /// or directory). Tri-state byte fitting in existing struct padding.
+    is_dataless: AtomicU8,
 
     /// Lazily allocated cold caches so flat and unsorted listings keep `File` small.
     extra: OnceLock<Box<FileExtra>>,
@@ -359,6 +400,7 @@ impl<'dir> File<'dir> {
             metadata: OnceLock::new(),
             points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
             is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
+            is_dataless: AtomicU8::new(DATALESS_UNKNOWN),
             extra: OnceLock::new(),
             lookup_path: None,
         };
@@ -403,6 +445,7 @@ impl<'dir> File<'dir> {
             metadata: OnceLock::new(),
             points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
             is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
+            is_dataless: AtomicU8::new(DATALESS_UNKNOWN),
             extra: OnceLock::new(),
             lookup_path: None,
             filetype: OnceLock::new(),
@@ -574,6 +617,7 @@ impl<'dir> File<'dir> {
             if let Some(filetype) = self.filetype()
                 && filetype.is_file()
                 && self.mime_read_contents
+                && !self.is_dataless()
             {
                 debug!("Mimetype reading file {:?}", self.fs_path());
                 return tree_magic_mini::from_filepath(self.fs_path()).inspect(|mimetype| {
@@ -649,6 +693,70 @@ impl<'dir> File<'dir> {
     /// Whether this file is a directory on the filesystem.
     pub fn is_directory(&self) -> bool {
         self.filetype().is_some_and(std::fs::FileType::is_dir)
+    }
+
+    /// Whether this entry is an online-only cloud placeholder (`SF_DATALESS`
+    /// on macOS). When `--dereference` is active on a symlink, follows the
+    /// link chain to inspect the target; otherwise checks the entry's own
+    /// `lstat` flags. Always `false` on non-macOS platforms unless overridden
+    /// in unit tests.
+    #[must_use]
+    pub fn is_dataless(&self) -> bool {
+        if let Some(target) = self.dereferenced() {
+            return target.is_dataless();
+        }
+        match self.is_dataless.load(atomic::Ordering::Relaxed) {
+            DATALESS_NO => return false,
+            DATALESS_YES => return true,
+            _ => {}
+        }
+        #[cfg(target_os = "macos")]
+        let answer = {
+            use std::os::macos::fs::MetadataExt;
+            self.metadata()
+                .is_ok_and(|md| is_dataless_flags(md.st_flags()))
+        };
+        #[cfg(not(target_os = "macos"))]
+        let answer = false;
+        self.is_dataless.store(
+            if answer { DATALESS_YES } else { DATALESS_NO },
+            atomic::Ordering::Relaxed,
+        );
+        answer
+    }
+
+    /// Whether this entry is dataless using only already-cached `is_dataless`
+    /// or `metadata` state, issuing zero syscalls. Used when directory
+    /// probing is disabled (`--probe-empty-dirs=never` / `LEZ_NO_EMPTY_DIR_ICON`).
+    #[must_use]
+    pub(crate) fn is_dataless_if_cached(&self) -> bool {
+        if let Some(target) = self.dereferenced() {
+            return target.is_dataless_if_cached();
+        }
+        match self.is_dataless.load(atomic::Ordering::Relaxed) {
+            DATALESS_NO => return false,
+            DATALESS_YES => return true,
+            _ => {}
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(Ok(md)) = self.metadata.get() {
+            use std::os::macos::fs::MetadataExt;
+            let answer = is_dataless_flags(md.st_flags());
+            self.is_dataless.store(
+                if answer { DATALESS_YES } else { DATALESS_NO },
+                atomic::Ordering::Relaxed,
+            );
+            return answer;
+        }
+        false
+    }
+
+    #[cfg(test)]
+    pub fn set_dataless_for_test(&self, dataless: bool) {
+        self.is_dataless.store(
+            if dataless { DATALESS_YES } else { DATALESS_NO },
+            atomic::Ordering::Relaxed,
+        );
     }
 
     /// Whether this file is a `.git` directory.
@@ -1044,6 +1152,7 @@ impl<'dir> File<'dir> {
                     deref_links: self.deref_links,
                     points_to_dir: AtomicU8::new(POINTS_TO_DIR_UNKNOWN),
                     is_empty_dir: AtomicU8::new(EMPTY_DIR_UNKNOWN),
+                    is_dataless: AtomicU8::new(DATALESS_UNKNOWN),
                     extra,
                     lookup_path: Some(Box::new(absolute_path)),
                     recursive_size: RecursiveSize::None,
@@ -1272,8 +1381,12 @@ impl<'dir> File<'dir> {
     /// will be returned.  The directory size is cached for recursive directory
     /// listing.
     fn recursive_directory_size(&self) -> RecursiveSize {
-        if !self.is_directory() {
-            return RecursiveSize::None;
+        if !self.is_directory() || self.is_dataless() {
+            return if self.is_directory() {
+                RecursiveSize::Unknown
+            } else {
+                RecursiveSize::None
+            };
         }
 
         let dot_filter = self.dot_filter.unwrap_or(super::DotFilter::Dotfiles);
@@ -1407,6 +1520,12 @@ impl<'dir> File<'dir> {
                 return EmptyDirStatus::SkippedRemoteOrAutomount;
             }
             EmptyDirProbeDecision::Probe => {}
+        }
+
+        if self.is_dataless() {
+            self.is_empty_dir
+                .store(EMPTY_DIR_NO, atomic::Ordering::Release);
+            return EmptyDirStatus::NotEmpty;
         }
 
         #[cfg(unix)]
@@ -2602,5 +2721,158 @@ mod is_mount_point_test {
     #[test]
     fn a_file_is_never_a_mount_point() {
         assert!(!mount_point("Cargo.toml"));
+    }
+}
+
+#[cfg(test)]
+mod dataless_tests {
+    use super::*;
+
+    #[test]
+    fn dataless_flag_bitmask_checks() {
+        assert!(!is_dataless_flags(0));
+        assert!(is_dataless_flags(SF_DATALESS));
+        assert!(is_dataless_flags(0x4000_0020)); // SF_DATALESS | UF_COMPRESSED
+        assert!(is_dataless_flags(0x4000_0060)); // SF_DATALESS | UF_TRACKED | UF_COMPRESSED
+        assert!(!is_dataless_flags(0x0000_8020)); // UF_HIDDEN | UF_COMPRESSED
+    }
+
+    #[test]
+    fn dataless_empty_dir_skips_read_dir_and_honors_never() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_dataless_empty_")
+            .tempdir()
+            .unwrap();
+        let file = File::from_args(
+            temp.path().to_path_buf(),
+            None,
+            None,
+            false,
+            false,
+            false,
+            None,
+        );
+        file.set_dataless_for_test(true);
+
+        assert_eq!(
+            file.empty_dir_status_with(&EmptyDirProbe::Never, |_| false),
+            EmptyDirStatus::Disabled
+        );
+        assert_eq!(
+            file.empty_dir_status_with(&EmptyDirProbe::Always, |_| false),
+            EmptyDirStatus::NotEmpty
+        );
+        assert!(!file.is_empty_dir_with(&EmptyDirProbe::Always));
+    }
+
+    #[test]
+    fn dataless_file_skips_mimetype_and_recursive_size() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_dataless_probes_")
+            .tempdir()
+            .unwrap();
+        let png = temp.path().join("photo.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").unwrap();
+
+        let png_file = File::from_args(png, None, None, false, false, true, None);
+        png_file.set_dataless_for_test(true);
+        assert_eq!(png_file.mimetype(), None);
+
+        let dir_path = temp.path().join("sub");
+        std::fs::create_dir(&dir_path).unwrap();
+        std::fs::write(dir_path.join("inner.txt"), b"hello").unwrap();
+        let dir_file = File::from_args(dir_path, None, None, false, false, false, None);
+        dir_file.set_dataless_for_test(true);
+        assert!(matches!(
+            dir_file.recursive_directory_size(),
+            RecursiveSize::Unknown
+        ));
+    }
+
+    #[test]
+    fn dataless_dereferenced_symlink_follows_only_when_enabled() {
+        #[cfg(unix)]
+        {
+            let temp = tempfile::Builder::new()
+                .prefix("lez_dataless_link_")
+                .tempdir()
+                .unwrap();
+            let target = temp.path().join("target.txt");
+            std::fs::write(&target, b"abc").unwrap();
+            let link = temp.path().join("link.txt");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            let non_deref = File::from_args(link.clone(), None, None, false, false, false, None);
+            non_deref.set_dataless_for_test(false);
+            assert!(!non_deref.is_dataless());
+
+            let deref = File::from_args(link, None, None, true, false, false, None);
+            deref.set_dataless_for_test(true);
+            deref.dereferenced().unwrap().set_dataless_for_test(false);
+            assert!(!deref.is_dataless());
+            deref.dereferenced().unwrap().set_dataless_for_test(true);
+            assert!(deref.is_dataless());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_dataless_local_paths_and_deadlock_kind() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_dataless_macos_")
+            .tempdir()
+            .unwrap();
+        let path = temp.path().join("local.txt");
+        std::fs::write(&path, b"local").unwrap();
+
+        let file = File::from_args(path.clone(), None, None, false, false, false, None);
+        assert!(!file.is_dataless());
+        assert!(!is_path_dataless(&path));
+        assert!(!is_path_dataless(temp.path()));
+
+        assert_eq!(
+            io::Error::from_raw_os_error(libc::EDEADLK).kind(),
+            io::ErrorKind::Deadlock
+        );
+    }
+
+    #[test]
+    fn is_dataless_if_cached_never_stats_and_delegates_when_dereferenced() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_dataless_cached_")
+            .tempdir()
+            .unwrap();
+        let dir_path = temp.path().join("plain_dir");
+        std::fs::create_dir(&dir_path).unwrap();
+        let dir_ft = std::fs::symlink_metadata(&dir_path).unwrap().file_type();
+
+        let uncached = File::from_args(
+            dir_path.clone(),
+            None,
+            None,
+            false,
+            false,
+            false,
+            Some(dir_ft),
+        );
+        assert!(!uncached.is_dataless_if_cached());
+        assert!(uncached.metadata.get().is_none());
+
+        uncached.set_dataless_for_test(true);
+        assert!(uncached.is_dataless_if_cached());
+        uncached.set_dataless_for_test(false);
+        assert!(!uncached.is_dataless_if_cached());
+
+        #[cfg(unix)]
+        {
+            let target = temp.path().join("target.txt");
+            std::fs::write(&target, b"x").unwrap();
+            let link_path = temp.path().join("link.txt");
+            std::os::unix::fs::symlink(&target, &link_path).unwrap();
+            let deref = File::from_args(link_path, None, None, true, false, false, None);
+            assert!(!deref.is_dataless_if_cached());
+            deref.dereferenced().unwrap().set_dataless_for_test(true);
+            assert!(deref.is_dataless_if_cached());
+        }
     }
 }

@@ -362,7 +362,9 @@ impl FileFilter {
     /// correct magic number; a no-op unless `ignore_cachedir` is active.
     pub fn filter_cachedirs(&self, files: &mut Vec<File<'_>>) {
         if self.ignore_cachedir == IgnoreCacheDir::CheckAndIgnore {
-            files.retain(|f| !f.is_directory() || !Self::dir_contains_cachedir_tag(&f.path));
+            files.retain(|f| {
+                !f.is_directory() || f.is_dataless() || !Self::dir_contains_cachedir_tag(&f.path)
+            });
         }
     }
 
@@ -371,11 +373,15 @@ impl FileFilter {
     #[must_use]
     pub fn is_ignored_cachedir(&self, dir: &std::path::Path) -> bool {
         self.ignore_cachedir == IgnoreCacheDir::CheckAndIgnore
+            && !crate::fs::file::is_path_dataless(dir)
             && Self::dir_contains_cachedir_tag(dir)
     }
 
     /// Checks whether a directory directly contains a valid `CACHEDIR.TAG`.
     fn dir_contains_cachedir_tag(dir: &std::path::Path) -> bool {
+        if crate::fs::file::is_path_dataless(dir) {
+            return false;
+        }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return false;
         };
@@ -389,7 +395,10 @@ impl FileFilter {
     fn is_cachedir_tag(path: &std::path::Path) -> bool {
         use std::io::Read;
 
-        if path.file_name() != Some(std::ffi::OsStr::new("CACHEDIR.TAG")) || path.is_symlink() {
+        if path.file_name() != Some(std::ffi::OsStr::new("CACHEDIR.TAG"))
+            || path.is_symlink()
+            || crate::fs::file::is_path_dataless(path)
+        {
             return false;
         }
         let Ok(mut reader) = std::fs::File::open(path) else {
@@ -2080,5 +2089,49 @@ mod test_ignores {
         filter_hu.sort_files(&mut num_files);
         let num_names: Vec<&str> = num_files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(num_names, vec!["file1.txt", "file2.txt", "file10.txt"]);
+    }
+
+    #[test]
+    fn filter_cachedirs_skips_dataless_dir() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_cachedir_dataless_")
+            .tempdir()
+            .unwrap();
+        let cache_dir = temp.path().join("cloud_cache");
+        std::fs::create_dir(&cache_dir).unwrap();
+        std::fs::write(cache_dir.join("CACHEDIR.TAG"), CACHEDIR_MAGIC).unwrap();
+
+        let local = File::from_args(cache_dir.clone(), None, None, false, false, false, None);
+        let dataless = File::from_args(cache_dir, None, None, false, false, false, None);
+        dataless.set_dataless_for_test(true);
+
+        let filter = FileFilter {
+            sort_field: SortField::Name(SortCase::AaBbCc),
+            flags: vec![],
+            dot_filter: DotFilter::JustFiles,
+            ignore_patterns: IgnorePatterns::empty(),
+            ignore_cachedir: IgnoreCacheDir::CheckAndIgnore,
+            warn_hidden: WarnHiddenMode::default(),
+            ignore_submodule_contents: false,
+            include_patterns: IgnorePatterns::empty(),
+            ignore_patterns_caseins: IgnorePatterns::empty_insensitive(),
+            git_ignore: GitIgnore::Off,
+            since: None,
+            no_symlinks: false,
+            show_symlinks: false,
+            no_system: false,
+            no_hidden_attrib: false,
+            no_hidden_links: false,
+            collator: None,
+            is_explicit_sort: false,
+        };
+
+        let mut local_vec = vec![local];
+        filter.filter_cachedirs(&mut local_vec);
+        assert!(local_vec.is_empty());
+
+        let mut dataless_vec = vec![dataless];
+        filter.filter_cachedirs(&mut dataless_vec);
+        assert_eq!(dataless_vec.len(), 1);
     }
 }

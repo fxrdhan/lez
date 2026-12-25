@@ -89,6 +89,10 @@ pub(crate) fn file_language(file: &File<'_>) -> Option<&'static Language> {
 /// Counts lines of code for `file`, returning `None` for non-regular files,
 /// unrecognized languages, or unreadable/binary files.
 pub(crate) fn file_loc(file: &File<'_>) -> Option<LocCounts> {
+    if file.is_dataless() {
+        return None;
+    }
+
     if file.is_file() {
         let lang = file_language(file)?;
         return LocCounts::from_path(file.fs_path(), lang).ok().flatten();
@@ -105,5 +109,39 @@ pub(crate) fn file_loc(file: &File<'_>) -> Option<LocCounts> {
         }
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_loc_skips_dataless_source_file() {
+        let temp = tempfile::Builder::new()
+            .prefix("lez_loc_dataless_")
+            .tempdir()
+            .unwrap();
+        let rs_path = temp.path().join("main.rs");
+        std::fs::write(&rs_path, b"fn main() {}\n").unwrap();
+
+        let local = File::from_args(rs_path.clone(), None, None, false, false, false, None);
+        assert!(file_loc(&local).is_some());
+
+        let cloud = File::from_args(rs_path, None, None, false, false, false, None);
+        cloud.set_dataless_for_test(true);
+        assert_eq!(file_loc(&cloud), None);
+
+        #[cfg(unix)]
+        {
+            let target = temp.path().join("target.rs");
+            std::fs::write(&target, b"fn target() {}\n").unwrap();
+            let link_path = temp.path().join("link.rs");
+            std::os::unix::fs::symlink(&target, &link_path).unwrap();
+            let link = File::from_args(link_path, None, None, true, false, false, None);
+            assert!(file_loc(&link).is_some());
+            link.dereferenced().unwrap().set_dataless_for_test(true);
+            assert_eq!(file_loc(&link), None);
+        }
     }
 }

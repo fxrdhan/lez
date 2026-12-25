@@ -259,8 +259,10 @@ extensions:
   rs: {  filename: {foreground: Red}, icon: {glyph: 🦀}}
   # Default fallback icon overrides (dot-prefixed sentinel keys)
   .default_file: { icon: {glyph: 📄} }
+  .default_file_cloud: { icon: {glyph: 󱀪} }
   .default_file_unknown: { icon: {glyph: ❓} }
   .default_directory: { icon: {glyph: 📁} }
+  .default_directory_cloud: { icon: {glyph: 󰅣} }
   .default_directory_empty: { icon: {glyph: 📂} }
 
 mimetypes:
@@ -276,8 +278,10 @@ git:
 
 You can customize default fallback icons for unmapped files and directories under the `extensions` section using reserved dot-prefixed keys:
 - `.default_file`: Default glyph and style for files with an unmapped extension.
+- `.default_file_cloud`: Glyph and style for online-only cloud files (`SF_DATALESS` on macOS), overriding built-in and theme name/extension/MIME icons.
 - `.default_file_unknown`: Default glyph and style for extensionless files (falls back to `.default_file` if unset).
 - `.default_directory`: Default glyph and style for non-empty or generic directories.
+- `.default_directory_cloud`: Glyph and style for online-only cloud directories (`SF_DATALESS` on macOS), overriding built-in and theme directory icons.
 - `.default_directory_empty`: Default glyph and style for empty directories (falls back to `.default_directory` if unset).
 
 Git status indicator glyphs under `git` (`new`, `modified`, `deleted`, `renamed`, `typechange`, `ignored`, `conflicted`, `not_modified`) and `git_repo` (`git_clean`, `git_dirty`) can also be customized with arbitrary Unicode characters or glyphs via the `glyph:` property.
