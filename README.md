@@ -116,6 +116,7 @@ On large listings, `lez` avoids redundant syscalls through lazy metadata, in-mem
 | --- | --- |
 | [INSTALL.md](INSTALL.md) | All installation channels, prebuilt archives, Cachix binary cache, completions, and man pages |
 | [docs/OPTIONS.md](docs/OPTIONS.md) | Complete CLI flag reference (also available offline via `man lez`) |
+| [docs/MIGRATING_FROM_EZA.md](docs/MIGRATING_FROM_EZA.md) | Breaking changes and behavioural differences when switching from `eza` |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | `config.toml` / `.lez.toml`, environment variables, custom themes, and IDE JSON Schema |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Full benchmark table, memory footprint, methodology, and reproduction commands |
 | [CHANGELOG.md](CHANGELOG.md) | Release history ([docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) for the release-notes guide) |
