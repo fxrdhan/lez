@@ -25,6 +25,7 @@ pub mod strftime;
 pub mod summary;
 pub mod table;
 pub mod time;
+pub mod time_locale;
 
 pub mod cell;
 pub mod escape;
