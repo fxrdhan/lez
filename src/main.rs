@@ -24,7 +24,7 @@ use lez::app::{App, collect_input_paths};
 use lez::exits;
 use lez::logger;
 use lez::options::completions::Shell;
-use lez::options::parser::{get_command, normalize_args};
+use lez::options::parser::{get_command, normalize_args, optional_value_hints};
 use lez::options::{Options, Vars, vars};
 
 fn main() {
@@ -44,6 +44,7 @@ fn main() {
 
     let command = get_command();
     let args = normalize_args(env::args_os(), &command);
+    let optional_value_hints = optional_value_hints(&args, &command);
     let cli = match command.try_get_matches_from(args) {
         Ok(matches) => matches,
         Err(e) => {
@@ -78,13 +79,14 @@ fn main() {
         .map(|vals| vals.cloned().collect())
         .unwrap_or_default();
 
-    let options = match Options::deduce(&cli, &LiveVars) {
+    let mut options = match Options::deduce(&cli, &LiveVars) {
         Ok(options) => options,
         Err(error) => {
             let _ = writeln!(io::stderr(), "lez: {error}");
             exit(exits::OPTIONS_ERROR);
         }
     };
+    options.optional_value_hints = optional_value_hints;
 
     let resolved_paths = match collect_input_paths(&options.stdin, given_paths, stdin()) {
         Ok(paths) => paths,

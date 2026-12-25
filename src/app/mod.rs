@@ -248,6 +248,12 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         if let Some(hint) = shell_globs::stray_quote_hint(path) {
             writeln!(self.err_writer, "lez: {hint}")?;
         }
+        if error.kind() == ErrorKind::NotFound
+            && let Some(hint) = self.options.optional_value_hints.get(path)
+            && stdfs::symlink_metadata(path).is_err()
+        {
+            writeln!(self.err_writer, "lez: {hint}")?;
+        }
         Ok(())
     }
 

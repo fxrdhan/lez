@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: 2023-2024 Christina Sørensen, eza contributors
 // SPDX-FileCopyrightText: 2014 Benjamin Sago
 // SPDX-License-Identifier: MIT
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
@@ -710,6 +711,128 @@ where
         }
     }
     normalized
+}
+
+fn find_optional_long_arg<'a>(command: &'a clap::Command, name: &str) -> Option<&'a clap::Arg> {
+    command.get_arguments().find(|arg| {
+        arg.is_require_equals_set()
+            && (arg.get_long() == Some(name)
+                || arg
+                    .get_all_aliases()
+                    .is_some_and(|aliases| aliases.contains(&name)))
+    })
+}
+
+fn find_optional_short_arg(command: &clap::Command, short: char) -> Option<&clap::Arg> {
+    command
+        .get_arguments()
+        .find(|arg| arg.is_require_equals_set() && arg.get_short() == Some(short))
+}
+
+fn matches_optional_arg_value(arg: &clap::Arg, candidate: &OsStr) -> bool {
+    let Some(text) = candidate.to_str() else {
+        return false;
+    };
+    if text.is_empty() || text.starts_with('-') {
+        return false;
+    }
+    let Some(possible_iter) = arg.get_value_parser().possible_values() else {
+        return false;
+    };
+    let possible_values: Vec<_> = possible_iter.collect();
+    if possible_values.is_empty() {
+        return false;
+    }
+    let matches_one =
+        |part: &str| !part.is_empty() && possible_values.iter().any(|pv| pv.matches(part, false));
+    if let Some(delim) = arg.get_value_delimiter() {
+        text.split(delim).all(matches_one)
+    } else {
+        matches_one(text)
+    }
+}
+
+/// Scans post-`normalize_args` CLI arguments for words immediately following a
+/// bare `require_equals` flag that match one of that flag's accepted values.
+///
+/// Used to emit a `did you mean '<flag>=<value>'?` diagnostic only if that
+/// argument later fails with `ErrorKind::NotFound`.
+pub fn optional_value_hints(
+    args: &[OsString],
+    command: &clap::Command,
+) -> HashMap<OsString, String> {
+    let mut hints = HashMap::new();
+    let mut i = usize::from(!command.is_no_binary_name_set());
+
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            break;
+        }
+        if let Some(s) = arg.to_str() {
+            if let Some(long) = s.strip_prefix("--") {
+                if long.contains('=') {
+                    i += 1;
+                    continue;
+                }
+                if long_takes_separate_value(command, long) {
+                    i += 2;
+                    continue;
+                }
+                if let Some(opt_arg) = find_optional_long_arg(command, long)
+                    && let Some(next) = args.get(i + 1)
+                    && matches_optional_arg_value(opt_arg, next)
+                {
+                    hints.entry(next.clone()).or_insert_with(|| {
+                        format!(
+                            "optional values require '='; did you mean '{s}={}'?",
+                            next.to_string_lossy()
+                        )
+                    });
+                }
+            } else if let Some(shorts) = s.strip_prefix('-').filter(|v| !v.is_empty()) {
+                let mut chars = shorts.chars();
+                let mut trailing_optional: Option<&clap::Arg> = None;
+                let mut consumes_next = false;
+
+                while let Some(c) = chars.next() {
+                    if c == '=' {
+                        trailing_optional = None;
+                        break;
+                    }
+                    if !is_value_free_short(command, c) {
+                        if chars.as_str().is_empty() {
+                            consumes_next = true;
+                        }
+                        trailing_optional = None;
+                        break;
+                    }
+                    if chars.as_str().is_empty() {
+                        trailing_optional = find_optional_short_arg(command, c);
+                    }
+                }
+
+                if consumes_next {
+                    i += 2;
+                    continue;
+                }
+                if let Some(opt_arg) = trailing_optional
+                    && let Some(next) = args.get(i + 1)
+                    && matches_optional_arg_value(opt_arg, next)
+                {
+                    hints.entry(next.clone()).or_insert_with(|| {
+                        format!(
+                            "optional values require '='; did you mean '{s}={}'?",
+                            next.to_string_lossy()
+                        )
+                    });
+                }
+            }
+        }
+        i += 1;
+    }
+
+    hints
 }
 
 #[cfg(test)]
@@ -1558,5 +1681,101 @@ pub mod test {
             .get_one::<ShowWhen>("probe-empty-dirs"),
             Some(&ShowWhen::Never)
         );
+    }
+
+    fn hints_for(raw: &[&str], with_binary_name: bool) -> HashMap<OsString, String> {
+        let command = if with_binary_name {
+            get_command()
+        } else {
+            get_command().no_binary_name(true)
+        };
+        let args = normalize_args(raw, &command);
+        optional_value_hints(&args, &command)
+    }
+
+    #[test]
+    fn optional_value_hints_cover_all_require_equals_flags_and_aliases() {
+        let cases = [
+            ("-F", "always"),
+            ("--classify", "auto"),
+            ("--classify", "automatic"),
+            ("--color", "never"),
+            ("--colour", "always"),
+            ("--color-scale", "age"),
+            ("--color-scale", "age,size"),
+            ("--colour-scale", "size"),
+            ("--icons", "always"),
+            ("--hyperlink", "auto"),
+            ("--quotes", "never"),
+            ("--absolute", "on"),
+            ("--absolute", "yes"),
+            ("--absolute", "follow"),
+            ("--code", "lines"),
+            ("--code", "percent"),
+            ("--code", "both"),
+            ("--loc", "lines"),
+            ("--loc", "percent"),
+            ("--loc", "both"),
+            ("--probe-empty-dirs", "always"),
+            ("--probe-empty-dirs", "never"),
+        ];
+
+        for (flag, value) in cases {
+            let hints = hints_for(&[flag, value], false);
+            assert_eq!(
+                hints.get(OsStr::new(value)).map(String::as_str),
+                Some(
+                    format!("optional values require '='; did you mean '{flag}={value}'?").as_str()
+                ),
+                "{flag} {value}"
+            );
+        }
+
+        // Works with binary name at index 0 as invoked from `main`.
+        let with_bin = hints_for(&["lez", "-lF", "always"], true);
+        assert_eq!(
+            with_bin.get(OsStr::new("always")).map(String::as_str),
+            Some("optional values require '='; did you mean '-lF=always'?")
+        );
+
+        // Post-`normalize_args`, `-ltF` splits into `-l`, `--sort=age`, `-F`.
+        let split = hints_for(&["lez", "-ltF", "always"], true);
+        assert_eq!(
+            split.get(OsStr::new("always")).map(String::as_str),
+            Some("optional values require '='; did you mean '-F=always'?")
+        );
+    }
+
+    #[test]
+    fn optional_value_hints_skip_invalid_ambiguous_and_non_utf8_cases() {
+        for args in [
+            &["-F", "--", "always"][..],
+            &["-F=auto", "always"],
+            &["-F", "Always"],
+            &["-F", ""],
+            &["-F", "nonexistent"],
+            &["--code", "always"],
+            &["--color-scale", "always"],
+            &["--color-scale", "age,"],
+            &["--color-scale", ",size"],
+            &["--color-scale", "age,,size"],
+            &["--ignore-glob", "-F", "always"],
+            &["-IF", "always"],
+            &["-Fl", "always"],
+            &["-l", "always"],
+        ] {
+            assert!(
+                hints_for(args, false).is_empty(),
+                "{args:?} should produce no hints"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let command = get_command().no_binary_name(true);
+            let args = vec![OsString::from("-F"), OsString::from_vec(vec![0xff, 0xfe])];
+            assert!(optional_value_hints(&args, &command).is_empty());
+        }
     }
 }

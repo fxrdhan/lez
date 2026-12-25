@@ -74,6 +74,9 @@
 //! --grid --long` shouldn’t complain about `--long` being given twice when
 //! it’s clear what the user wants.
 
+use std::collections::HashMap;
+use std::ffi::OsString;
+
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 
@@ -131,6 +134,10 @@ pub struct Options {
 
     /// Caller-provided `GIT_DIR` / `GIT_WORK_TREE` overrides captured via `Vars`.
     pub git_env: GitEnv,
+
+    /// Hints suggesting `FLAG=VALUE` when a missing positional path immediately
+    /// followed a bare optional-value flag on the command line.
+    pub optional_value_hints: HashMap<OsString, String>,
 }
 
 impl Options {
@@ -243,6 +250,7 @@ impl Options {
             stdin,
             no_git,
             git_env,
+            optional_value_hints: HashMap::new(),
         })
     }
 }
