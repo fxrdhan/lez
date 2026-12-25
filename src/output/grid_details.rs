@@ -280,7 +280,11 @@ impl<'a> Render<'a> {
             let roots: Vec<std::path::PathBuf> = if let Some(dir) = self.dir {
                 vec![dir.path.clone()]
             } else {
-                self.files.iter().map(|f| f.path.clone()).collect()
+                self.files
+                    .iter()
+                    .filter(|f| !f.is_link() || f.deref_links)
+                    .map(|f| f.path.clone())
+                    .collect()
             };
             let filter_adapter =
                 crate::output::loc_adapter::FileFilterAdapter::new(self.filter, self.git);

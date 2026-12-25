@@ -165,3 +165,74 @@ fn a_tracked_file_is_never_ignored() {
         ".gitignore\ntracked.log\n"
     );
 }
+
+/// A directory matching `.gitignore` is not ignored by Git once it holds a
+/// tracked file, while untracked siblings inside it (and unrelated ignored
+/// directories sharing a name prefix) stay ignored.
+#[test]
+fn a_directory_holding_a_tracked_file_is_not_ignored() {
+    let repo = repo_with(
+        "tracked_dir",
+        "ignored_dir/\nempty_ignored/\n",
+        &[
+            "a.txt",
+            "ignored_dir/kept.txt",
+            "ignored_dir/untracked.txt",
+            "empty_ignored/drop.txt",
+            "empty_ignored-sibling/kept.txt",
+        ],
+    );
+    repo.git(&[
+        "add",
+        "-f",
+        "a.txt",
+        "ignored_dir/kept.txt",
+        "empty_ignored-sibling/kept.txt",
+    ]);
+    repo.git(&["commit", "-qm", "track files under ignored directory"]);
+
+    // `ignored_dir` stays visible; `empty_ignored` stays hidden even though
+    // `empty_ignored-sibling/kept.txt` shares its name prefix.
+    assert_eq!(
+        lez(&repo, &["-1", "--git-ignore"]),
+        "a.txt\nempty_ignored-sibling\nignored_dir\n"
+    );
+    assert_eq!(
+        lez(&repo, &["-T", "--git-ignore"]),
+        ".\n├── a.txt\n├── empty_ignored-sibling\n│   └── kept.txt\n└── ignored_dir\n    └── kept.txt\n"
+    );
+    assert_eq!(
+        lez(&repo, &["-1", "--git-ignore", "ignored_dir"]),
+        "kept.txt\n"
+    );
+
+    // Same under a lone `*` allowlist `.gitignore`.
+    let star_repo = repo_with(
+        "tracked_dir_lone_star",
+        "*\n!.gitignore\n",
+        &["sub/kept.txt", "sub/untracked.txt", "other/untracked.txt"],
+    );
+    star_repo.git(&["add", "-f", ".gitignore", "sub/kept.txt"]);
+    star_repo.git(&["commit", "-qm", "track nested file under lone star"]);
+
+    assert_eq!(
+        lez(&star_repo, &["-T", "--git-ignore"]),
+        ".\n└── sub\n    └── kept.txt\n"
+    );
+    assert_eq!(
+        lez(&star_repo, &["-1", "--git-ignore", "sub"]),
+        "kept.txt\n"
+    );
+
+    // Listing that directory through a symlink resolves the parent directory
+    // consistently with its children, so untracked siblings stay hidden.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("sub", star_repo.path().join("alias"))
+            .expect("create directory symlink");
+        assert_eq!(
+            lez(&star_repo, &["-1", "--git-ignore", "alias"]),
+            "kept.txt\n"
+        );
+    }
+}
