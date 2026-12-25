@@ -11,6 +11,8 @@
 //! renderers over injectable writers so the full pipeline is testable
 //! in-process without spawning a subprocess.
 
+pub mod sandbox;
+
 use std::ffi::{OsStr, OsString};
 use std::fs as stdfs;
 use std::io::{self, ErrorKind, Read, Write};

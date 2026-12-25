@@ -27,6 +27,7 @@ fn main() -> io::Result<()> {
     // Emit explicit rerun directives so edits to unrelated files (docs, tests,
     // `src/main.rs`) do not re-run `build.rs` and invalidate the `lez` library.
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rustc-check-cfg=cfg(coverage)");
     println!("cargo::rerun-if-env-changed=PROFILE");
     println!("cargo::rerun-if-env-changed=CARGO_PKG_VERSION");
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_GIT");

@@ -86,6 +86,11 @@ fn main() {
         }
     };
 
+    // Skip under `cargo llvm-cov` instrumentation so Landlock does not block
+    // LLVM's `atexit` `.profraw` write on Linux CI.
+    #[cfg(all(target_os = "linux", not(coverage)))]
+    lez::app::sandbox::restrict(lez::app::sandbox::SandboxPolicy::from_options(&options));
+
     let resolved_paths = match collect_input_paths(&options.stdin, given_paths, stdin()) {
         Ok(paths) => paths,
         Err(e) => {
