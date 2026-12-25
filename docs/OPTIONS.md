@@ -28,7 +28,7 @@ Paired flags (such as `--binary` / `--bytes` or `--blocks` / `--blocksize`) foll
 - **-x**, **--across**: sort the grid across, rather than downwards
 - **-F**, **--classify[=(when)]**: display file type indicators (`always`, `auto`, `never`). Use `-F=always` to set the mode. In `-F always`, `always` is a path.
 - **--color=(when)**, **--colour=(when)**: when to use terminal colours (`always`, `auto`, `never`)
-- **--color-scale=(fields)**, **--colour-scale=(fields)**: highlight levels of `fields` distinctly (`all`, `age`, `size`)
+- **--color-scale[=(fields)]**, **--colour-scale[=(fields)]**: highlight levels of `fields` distinctly using a comma-separated list of `age` and `size`, or `all` (defaults to `all`; e.g. `--color-scale=age,size`)
 - **--color-scale-mode=(mode)**, **--colour-scale-mode=(mode)**: use gradient or fixed colours in `--color-scale` (`fixed` or `gradient`)
 - **--theme=(name)**: use the theme `name` from the `themes` folder of the configuration directory instead of `theme.yml` (also `LEZ_THEME`, or `name` under `[theme]` in the configuration file)
 - **--icons[=(when)]**: when to display icons (`always`, `auto`, `never`). Icons are [Nerd Font](https://www.nerdfonts.com/) glyphs; without a Nerd Font they render as boxes or question marks

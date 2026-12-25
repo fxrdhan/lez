@@ -1712,7 +1712,7 @@ this tree; upstream references are recorded in the pull request bodies.
 ### Bug Fixes
 
 - Ensure nested tree parts align under item name
-- Remove depricated `chrono` `from_timestamp_opt`
+- Remove deprecated `chrono` `from_timestamp_opt`
 
 ### Miscellaneous Tasks
 

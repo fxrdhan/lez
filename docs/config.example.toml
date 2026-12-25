@@ -175,7 +175,7 @@
 # Terminal colour usage: "never", "auto", or "always"
 # color = "auto"
 
-# Colour scale highlighting: "none", "all", "age", or "size"
+# Colour scale highlighting: "none", "all", "age", "size", or comma-separated (e.g. "age,size")
 # color_scale = "none"
 
 # Colour scale gradient mode: "fixed" or "gradient"

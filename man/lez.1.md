@@ -147,11 +147,11 @@ Given with `--oneline`, the later of the two decides the view. With `--grid` it 
 
 Valid settings are ‘`always`’, ‘`automatic`’ (‘`auto`’ for short), and ‘`never`’. Note: when providing an explicit value, an equals sign is required (`--color=WHEN`).
 
-`--color-scale[=FIELD]`, `--colour-scale[=FIELD]`
-: Highlight levels of ‘`field`’ distinctly.
+`--color-scale[=FIELDS]`, `--colour-scale[=FIELDS]`
+: Highlight levels of the selected fields distinctly using a color scale.
 
-Valid fields are ‘`all`’, ‘`age`’, and ‘`size`’.
-When used without a value, defaults to ‘`all`’. Note: when providing an explicit value, an equals sign is required (`--color-scale=FIELD`).
+Valid fields are a comma-separated list of ‘`age`’ and ‘`size`’, or ‘`all`’ (for example, `--color-scale=age,size`).
+When used without a value, defaults to ‘`all`’. Note: when providing an explicit value, an equals sign is required (`--color-scale=FIELDS`).
 
 The shades are 24-bit colors where the terminal says it takes them: `COLORTERM` set to `truecolor` or `24bit`, a `TERM` ending in `-direct` or `-truecolor`, or a Windows console. Anywhere else they are the nearest colors of the 256-color palette, since a terminal that does not take a 24-bit color may show another one altogether. See `COLORTERM` below.
 
