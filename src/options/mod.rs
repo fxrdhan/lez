@@ -131,6 +131,9 @@ pub struct Options {
 
     /// Caller-provided `GIT_DIR` / `GIT_WORK_TREE` overrides captured via `Vars`.
     pub git_env: GitEnv,
+
+    /// First non-empty entry of `LC_ALL`, `LC_TIME`, and `LANG` captured via `Vars`.
+    pub time_locale_env: Option<String>,
 }
 
 impl Options {
@@ -234,6 +237,10 @@ impl Options {
             git_dir: vars.get(vars::GIT_DIR).map(std::path::PathBuf::from),
             git_work_tree: vars.get(vars::GIT_WORK_TREE).map(std::path::PathBuf::from),
         };
+        let time_locale_env = [vars::LC_ALL, vars::LC_TIME, vars::LANG]
+            .into_iter()
+            .find_map(|name| vars.get(name).filter(|value| !value.is_empty()))
+            .map(|value| value.to_string_lossy().into_owned());
 
         Ok(Self {
             dir_action,
@@ -243,6 +250,7 @@ impl Options {
             stdin,
             no_git,
             git_env,
+            time_locale_env,
         })
     }
 }
@@ -324,5 +332,48 @@ mod test {
         let mut config = FileConfig::default();
         config.display.total_size = Some(true);
         assert_eq!(total_size(&["-1"], true, &config), Ok(false));
+    }
+
+    #[test]
+    fn time_locale_env_follows_lc_all_lc_time_lang_precedence() {
+        let deduce = |pairs: &[(&'static str, &str)]| {
+            let mut vars = MockVars::default();
+            for &(key, value) in pairs {
+                vars.set(key, &OsString::from(value));
+            }
+            Options::deduce_with_config(&mock_cli(vec!["-l"]), &vars, &FileConfig::default())
+                .expect("deduce options")
+                .time_locale_env
+        };
+
+        assert_eq!(deduce(&[]), None);
+        assert_eq!(
+            deduce(&[
+                (vars::LC_ALL, "fr_FR.UTF-8"),
+                (vars::LC_TIME, "de_DE.UTF-8"),
+                (vars::LANG, "ja_JP.UTF-8"),
+            ]),
+            Some("fr_FR.UTF-8".to_owned())
+        );
+        assert_eq!(
+            deduce(&[
+                (vars::LC_ALL, ""),
+                (vars::LC_TIME, "de_DE.UTF-8"),
+                (vars::LANG, "ja_JP.UTF-8"),
+            ]),
+            Some("de_DE.UTF-8".to_owned())
+        );
+        assert_eq!(
+            deduce(&[
+                (vars::LC_ALL, ""),
+                (vars::LC_TIME, ""),
+                (vars::LANG, "ja_JP.UTF-8"),
+            ]),
+            Some("ja_JP.UTF-8".to_owned())
+        );
+        assert_eq!(
+            deduce(&[(vars::LC_ALL, "C"), (vars::LC_TIME, "fr_FR.UTF-8")]),
+            Some("C".to_owned())
+        );
     }
 }

@@ -423,6 +423,8 @@ An existing path takes precedence for short aliases and for any field after grou
 
 Between the `%` and the letter of a number, `-` drops its padding, `_` pads it with spaces and `0` with zeroes: `%-d` writes `8` and `%_m` writes ` 7`.
 
+The names and templates for `%a`, `%A`, `%b`/`%h`, `%B`, `%p`, `%P`, `%c`, `%x`, `%X`, `%r`, and `%v` follow the time locale (`LC_ALL`, `LC_TIME`, or `LANG` on Unix; the user's regional format on Windows when unset). `%D` and `%T` remain fixed. Under `C` or `POSIX`, an unknown or non-UTF-8 locale, or an OS template with unsupported modifiers, English names or POSIX templates are used instead.
+
 Alternatively, `<FORMAT>` can be a two line string, the first line will be used for non-recent files and the second for recent files. E.g., if `<FORMAT>` is "`%Y-%m-%d %H<newline>--%m-%d %H:%M`", non-recent files => "`2022-12-30 13`", recent files => "`--09-30 13:34`".
 
 `--total-size`
@@ -511,6 +513,10 @@ The time style for the long view when `--time-style` is not given, read as GNU `
 ## `LC_ALL`, `LC_NUMERIC`, `LANG`
 
 The locale sizes and counts are written in on Unix, the first of them set: its separator between groups of digits, and the one before a fraction. `C` and `POSIX`, or none set, group no digits, so 15003 bytes read `15003` and 1500 read `1.5k`; under `de_DE.UTF-8` they read `15.003` and `1,5k`. A locale the system does not have falls back to English grouping. On Windows the user's regional format is used instead.
+
+## `LC_ALL`, `LC_TIME`, `LANG`
+
+The locale timestamp names and templates are written in for the default style and custom `--time-style=+FORMAT` (and `TIME_STYLE=+FORMAT`) formats, the first non-empty one set. `C` and `POSIX`, an unknown or non-UTF-8 locale, or a composite OS template using unsupported modifiers fall back to English names or POSIX templates. On Windows, the user's regional format is used when none of those variables is set.
 
 ## `LEZ_STRICT`, `EZA_STRICT`
 

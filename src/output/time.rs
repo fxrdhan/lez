@@ -13,31 +13,41 @@ use jiff::{Timestamp, ZonedDateTime};
 use unicode_width::UnicodeWidthStr;
 
 use crate::output::strftime;
+pub use crate::output::time_locale::TimeLocale;
 
 /// Scoped timezone, reference year/clock, and time-locale context used when
 /// formatting timestamps.
 ///
 /// Production code constructs this once per invocation via
-/// [`TimeContext::from_system`]; unit tests can inject a fixed UTC clock and
-/// English locale via [`TimeContext::utc_fixed`] so formatted output does not
-/// depend on the host machine's timezone, locale, or wall-clock time.
+/// [`TimeContext::from_system`] or [`TimeContext::from_system_with_locale`];
+/// unit tests can inject a fixed UTC clock and English locale via
+/// [`TimeContext::utc_fixed`] so formatted output does not depend on the host
+/// machine's timezone, locale, or wall-clock time.
 pub struct TimeContext {
     zone: TimeZone,
     current_year: i16,
-    locale: locale::Time,
+    locale: TimeLocale,
     max_month_width: usize,
     now: Option<Timestamp>,
 }
 
 impl TimeContext {
     /// Captures the host's local timezone (falling back to UTC), current year,
-    /// and time locale.
+    /// and time locale from the process environment.
     #[must_use]
     pub fn from_system() -> Self {
+        Self::from_system_with_locale(None)
+    }
+
+    /// Captures the host's local timezone (falling back to UTC), current year,
+    /// and time locale using `override_name` (the first non-empty entry of
+    /// `LC_ALL`, `LC_TIME`, `LANG`) when supplied.
+    #[must_use]
+    pub fn from_system_with_locale(override_name: Option<&str>) -> Self {
         log::debug!("Loading the local time zone");
         let zone = TimeZone::try_system().unwrap_or(TimeZone::UTC);
         let current_year = Timestamp::now().to_zoned_datetime(zone.clone()).year();
-        let locale = locale::Time::load_user_locale().unwrap_or_else(|_| locale::Time::english());
+        let locale = TimeLocale::from_system(override_name);
         Self::new(zone, current_year, locale, None)
     }
 
@@ -47,14 +57,14 @@ impl TimeContext {
     pub fn new(
         zone: TimeZone,
         current_year: i16,
-        locale: locale::Time,
+        locale: TimeLocale,
         now: Option<Timestamp>,
     ) -> Self {
         // Some locales use a three-character wide month name (Jan to Dec);
         // others vary between three to four (1月 to 12月, juil.). We check
         // each month width to detect the longest and align columns accordingly.
         let max_month_width = (0..12)
-            .map(|i| UnicodeWidthStr::width(&*locale.short_month_name(i)))
+            .map(|i| UnicodeWidthStr::width(locale.short_month_name(i)))
             .max()
             .unwrap_or(3);
         Self {
@@ -74,7 +84,7 @@ impl TimeContext {
         Self::new(
             TimeZone::UTC,
             current_year,
-            locale::Time::english(),
+            TimeLocale::english(),
             Some(now),
         )
     }
@@ -223,7 +233,7 @@ fn default_format(month: &str, month_width: usize, is_current_year: bool) -> Str
 
 fn default(time: &ZonedDateTime, ctx: &TimeContext) -> String {
     let month_index = usize::from(time.month().unsigned_abs()).saturating_sub(1);
-    let month = &*ctx.locale.short_month_name(month_index);
+    let month = ctx.locale.short_month_name(month_index);
     let month_width = short_month_padding(ctx.max_month_width, month);
     let format = default_format(month, month_width, time.year() == ctx.current_year);
     strftime(&format, time)
@@ -302,7 +312,8 @@ fn custom(
         non_recent_fmt
     };
 
-    strftime(format, time)
+    strftime::format_with_locale(format, time, &ctx.locale)
+        .unwrap_or_else(|_| strftime(format, time))
 }
 
 #[cfg(test)]
@@ -574,6 +585,47 @@ mod test {
                 width = short_month_padding(max_month_width, month)
             ))
             .all(|string| UnicodeWidthStr::width(string.as_str()) == max_month_width)
+        );
+    }
+
+    #[test]
+    fn custom_and_default_formats_use_context_time_locale() {
+        use std::borrow::Cow;
+
+        let mut french = TimeLocale::english();
+        french.short_months[6] = Cow::Borrowed("juil.");
+        french.long_months[6] = Cow::Borrowed("juillet");
+        french.short_weekdays[1] = Cow::Borrowed("lun.");
+        french.short_weekdays[2] = Cow::Borrowed("mar.");
+        french.long_weekdays[1] = Cow::Borrowed("lundi");
+        let now: Timestamp = "2026-08-01T12:00:00Z".parse().unwrap();
+        let ctx = TimeContext::new(TimeZone::UTC, 2026, french, Some(now));
+
+        let recent = ctx.zoned("2026-07-14T12:34:00Z".parse().unwrap(), true);
+        let old = ctx.zoned("2025-07-14T12:34:00Z".parse().unwrap(), true);
+
+        let two_line = TimeFormat::Custom {
+            non_recent: String::from("%a %d %B %Y"),
+            recent: Some(String::from("%a %d %b %R")),
+        };
+        assert_eq!(two_line.format_in(&old, &ctx), "lun. 14 juillet 2025");
+        assert_eq!(two_line.format_in(&recent, &ctx), "mar. 14 juil. 12:34");
+        assert_eq!(
+            TimeFormat::DefaultFormat.format_in(&old, &ctx),
+            "14 juil.  2025"
+        );
+
+        let mut japanese = TimeLocale::english();
+        for m in 0..9 {
+            japanese.short_months[m] = Cow::Owned(format!(" {}\u{6708}", m + 1));
+        }
+        for m in 9..12 {
+            japanese.short_months[m] = Cow::Owned(format!("{}\u{6708}", m + 1));
+        }
+        let ja_ctx = TimeContext::new(TimeZone::UTC, 2026, japanese, Some(now));
+        assert_eq!(
+            TimeFormat::DefaultFormat.format_in(&old, &ja_ctx),
+            "2025  7\u{6708} 14"
         );
     }
 }

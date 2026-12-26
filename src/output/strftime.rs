@@ -9,32 +9,57 @@
 //! own abbreviation for that instant (`CET`, `CEST`, `UTC`) everywhere,
 //! rather than one looked up through libc on Unix and nothing elsewhere.
 //!
-//! Month and weekday names are English, as they were. The default time
-//! style puts the locale's month name in as literal text.
+//! Month, weekday, AM/PM names, and composite locale templates (`%c`, `%x`,
+//! `%X`, `%r`) come from [`TimeLocale`]. [`format()`] and [`validate()`] use
+//! [`TimeLocale::ENGLISH`]; [`format_with_locale()`] and
+//! [`validate_with_locale()`] accept the active locale.
 
 use std::fmt::Write as _;
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
+use crate::output::time_locale::TimeLocale;
+
+/// Maximum nesting depth when expanding composite locale templates (`%c`,
+/// `%x`, `%X`, `%r`).
+const MAX_TEMPLATE_DEPTH: u8 = 8;
+
 /// A format with a specifier lez does not know, a padding modifier on a
 /// specifier that takes none, or a lone `%` at its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidFormat;
 
-/// Writes `time` the way `format` says.
+/// Writes `time` the way `format` says using English names and POSIX templates.
 pub fn format(format: &str, time: &ZonedDateTime) -> Result<String, InvalidFormat> {
+    format_with_locale(format, time, &TimeLocale::ENGLISH)
+}
+
+/// Writes `time` the way `format` says using `locale` for localized names and
+/// composite templates.
+pub fn format_with_locale(
+    format: &str,
+    time: &ZonedDateTime,
+    locale: &TimeLocale,
+) -> Result<String, InvalidFormat> {
     let mut out = String::with_capacity(format.len() + 16);
-    write_format(&mut out, format, time)?;
+    write_format(&mut out, format, time, locale, 0)?;
     Ok(out)
 }
 
 /// Checks a format before any time is written with it. Only the format can
 /// fail, so writing one sample time tells whether it ever will.
 pub fn validate(format: &str) -> Result<(), InvalidFormat> {
-    self::format(
+    validate_with_locale(format, &TimeLocale::ENGLISH)
+}
+
+/// Checks a format against `locale`, ensuring any composite templates it
+/// references only use supported specifiers and stay within the recursion limit.
+pub fn validate_with_locale(format: &str, locale: &TimeLocale) -> Result<(), InvalidFormat> {
+    format_with_locale(
         format,
         &Timestamp::UNIX_EPOCH.to_zoned_datetime(TimeZone::UTC),
+        locale,
     )
     .map(drop)
 }
@@ -44,34 +69,6 @@ pub fn validate(format: &str) -> Result<(), InvalidFormat> {
 pub fn unix_seconds(time: Timestamp) -> i64 {
     time.as_second() - i64::from(time.subsec_nanosecond() < 0)
 }
-
-const SHORT_MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const LONG_MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const SHORT_WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const LONG_WEEKDAYS: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
 
 /// How a number is padded out to its width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,14 +86,33 @@ enum Precision {
     Seconds,
 }
 
-fn write_format(out: &mut String, format: &str, time: &ZonedDateTime) -> Result<(), InvalidFormat> {
+fn write_format(
+    out: &mut String,
+    format: &str,
+    time: &ZonedDateTime,
+    locale: &TimeLocale,
+    depth: u8,
+) -> Result<(), InvalidFormat> {
     let mut rest = format;
     while let Some(percent) = rest.find('%') {
         out.push_str(&rest[..percent]);
-        rest = write_specifier(out, &rest[percent + 1..], time)?;
+        rest = write_specifier(out, &rest[percent + 1..], time, locale, depth)?;
     }
     out.push_str(rest);
     Ok(())
+}
+
+fn write_template(
+    out: &mut String,
+    template: &str,
+    time: &ZonedDateTime,
+    locale: &TimeLocale,
+    depth: u8,
+) -> Result<(), InvalidFormat> {
+    if depth >= MAX_TEMPLATE_DEPTH {
+        return Err(InvalidFormat);
+    }
+    write_format(out, template, time, locale, depth + 1)
 }
 
 /// Writes the specifier at the start of `spec`, the text after a `%`, and
@@ -105,6 +121,8 @@ fn write_specifier<'a>(
     out: &mut String,
     spec: &'a str,
     time: &ZonedDateTime,
+    locale: &TimeLocale,
+    depth: u8,
 ) -> Result<&'a str, InvalidFormat> {
     let mut chars = spec.chars();
     let mut letter = chars.next().ok_or(InvalidFormat)?;
@@ -129,12 +147,18 @@ fn write_specifier<'a>(
     let nanos = time.subsec_nanosecond();
     let mut rest = chars.as_str();
     match letter {
-        'a' => out.push_str(SHORT_WEEKDAYS[weekday_from_sunday(time)]),
-        'A' => out.push_str(LONG_WEEKDAYS[weekday_from_sunday(time)]),
-        'b' | 'h' => out.push_str(SHORT_MONTHS[month_index(time)]),
-        'B' => out.push_str(LONG_MONTHS[month_index(time)]),
-        'p' => out.push_str(if time.hour() < 12 { "AM" } else { "PM" }),
-        'P' => out.push_str(if time.hour() < 12 { "am" } else { "pm" }),
+        'a' => out.push_str(locale.short_day_name(weekday_from_sunday(time))),
+        'A' => out.push_str(locale.long_day_name(weekday_from_sunday(time))),
+        'b' | 'h' => out.push_str(locale.short_month_name(month_index(time))),
+        'B' => out.push_str(locale.long_month_name(month_index(time))),
+        'p' => out.push_str(locale.am_pm_name(time.hour() >= 12)),
+        'P' => {
+            for ch in locale.am_pm_name(time.hour() >= 12).chars() {
+                for lower in ch.to_lowercase() {
+                    out.push(lower);
+                }
+            }
+        }
         'Z' => out.push_str(
             time.time_zone()
                 .to_offset_info(time.timestamp())
@@ -172,13 +196,15 @@ fn write_specifier<'a>(
             write_fraction(out, nanos, letter.to_digit(10).unwrap_or(9));
         }
         '+' => write_rfc3339(out, time),
-        'c' => write_format(out, "%a %b %e %H:%M:%S %Y", time)?,
-        'D' | 'x' => write_format(out, "%m/%d/%y", time)?,
-        'F' => write_format(out, "%Y-%m-%d", time)?,
-        'R' => write_format(out, "%H:%M", time)?,
-        'T' | 'X' => write_format(out, "%H:%M:%S", time)?,
-        'r' => write_format(out, "%I:%M:%S %p", time)?,
-        'v' => write_format(out, "%e-%b-%Y", time)?,
+        'c' => write_template(out, &locale.date_time_fmt, time, locale, depth)?,
+        'D' => write_format(out, "%m/%d/%y", time, locale, depth)?,
+        'x' => write_template(out, &locale.date_fmt, time, locale, depth)?,
+        'F' => write_format(out, "%Y-%m-%d", time, locale, depth)?,
+        'R' => write_format(out, "%H:%M", time, locale, depth)?,
+        'T' => write_format(out, "%H:%M:%S", time, locale, depth)?,
+        'X' => write_template(out, &locale.time_fmt, time, locale, depth)?,
+        'r' => write_template(out, &locale.ampm_time_fmt, time, locale, depth)?,
+        'v' => write_format(out, "%e-%b-%Y", time, locale, depth)?,
         'n' => out.push('\n'),
         't' => out.push('\t'),
         '%' => out.push('%'),
@@ -671,5 +697,56 @@ mod test {
         let after = "1970-01-01T00:00:10.25Z".parse::<Timestamp>().unwrap();
         assert_eq!(unix_seconds(after), 10);
         assert_eq!(unix_seconds(Timestamp::UNIX_EPOCH), 0);
+    }
+
+    #[test]
+    fn format_with_locale_localizes_names_and_templates() {
+        use std::borrow::Cow;
+
+        let mut french = TimeLocale::english();
+        french.short_months[6] = Cow::Borrowed("juil.");
+        french.long_months[6] = Cow::Borrowed("juillet");
+        french.short_weekdays[1] = Cow::Borrowed("lun.");
+        french.long_weekdays[1] = Cow::Borrowed("lundi");
+        french.am_pm = [Cow::Borrowed("MAT."), Cow::Borrowed("APRÈS-MIDI")];
+        french.date_time_fmt = Cow::Borrowed("%a %e %b %X %Y");
+        french.date_fmt = Cow::Borrowed("%d.%m.%Y");
+        french.time_fmt = Cow::Borrowed("%H:%M:%S");
+        french.ampm_time_fmt = Cow::Borrowed("%I:%M:%S %p");
+
+        let time = utc("2025-07-14T12:34:56Z");
+        assert_eq!(
+            format_with_locale("%a|%A|%b|%h|%B|%p|%P", &time, &french).unwrap(),
+            "lun.|lundi|juil.|juil.|juillet|APRÈS-MIDI|après-midi"
+        );
+        assert_eq!(
+            format_with_locale("%D|%x|%T|%X|%v|%c|%r", &time, &french).unwrap(),
+            "07/14/25|14.07.2025|12:34:56|12:34:56|14-juil.-2025|lun. 14 juil. 12:34:56 2025|12:34:56 APRÈS-MIDI"
+        );
+        assert_eq!(
+            format_with_locale("%a %A %b %B", &time, &TimeLocale::ENGLISH).unwrap(),
+            "Mon Monday Jul July"
+        );
+
+        let mut empty_ampm = TimeLocale::english();
+        empty_ampm.am_pm = [Cow::Borrowed(""), Cow::Borrowed("")];
+        assert_eq!(
+            format_with_locale("|%p|%P|", &time, &empty_ampm).unwrap(),
+            "|||"
+        );
+
+        let mut cjk = TimeLocale::english();
+        cjk.short_weekdays[1] = Cow::Borrowed("월");
+        cjk.long_weekdays[1] = Cow::Borrowed("월요일");
+        cjk.short_months[6] = Cow::Borrowed(" 7월");
+        cjk.am_pm = [Cow::Borrowed("오전"), Cow::Borrowed("오후")];
+        cjk.date_fmt = Cow::Borrowed("%Y년 %_m월 %e일");
+        cjk.time_fmt = Cow::Borrowed("%H시 %M분 %S초");
+        cjk.date_time_fmt = Cow::Borrowed("%x %A %X");
+        cjk.ampm_time_fmt = Cow::Borrowed("%p %I:%M:%S");
+        assert_eq!(
+            format_with_locale("%c|%r|%v", &time, &cjk).unwrap(),
+            "2025년  7월 14일 월요일 12시 34분 56초|오후 12:34:56|14- 7월-2025"
+        );
     }
 }

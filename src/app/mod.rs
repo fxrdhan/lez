@@ -215,7 +215,7 @@ impl<'args, W: Write, E: Write> App<'args, W, E> {
         let explain = matches!(options.view.mode, Mode::Explain(_));
         let mut theme = options.theme.to_theme(stdout_is_tty || explain);
         theme.empty_dir_probe = options.view.file_style.empty_dir_probe.clone();
-        let env = Environment::load_all();
+        let env = Environment::load_with_time_locale(options.time_locale_env.clone());
 
         Self {
             options,

@@ -410,6 +410,9 @@ pub struct Environment {
     /// Localisation rules for formatting numbers.
     pub numeric: locale::Numeric,
 
+    /// Optional time locale override (`LC_ALL`, `LC_TIME`, or `LANG`).
+    time_locale_env: Option<String>,
+
     /// Timezone, reference year/clock, and time locale, read from the host
     /// the first time [`Environment::time`] is called. Finding the local
     /// zone’s name makes `jiff` walk every directory of the zoneinfo
@@ -432,6 +435,13 @@ impl Environment {
     /// The timezone, clock and time locale wait for [`Self::time`].
     #[must_use]
     pub fn load_all() -> Self {
+        Self::load_with_time_locale(None)
+    }
+
+    /// Loads the number locale and an empty user cache from the host OS,
+    /// storing `time_locale_env` for lazy [`Self::time`] initialization.
+    #[must_use]
+    pub fn load_with_time_locale(time_locale_env: Option<String>) -> Self {
         let numeric = crate::output::numbers::user_numeric();
 
         #[cfg(unix)]
@@ -439,6 +449,7 @@ impl Environment {
 
         Self {
             numeric,
+            time_locale_env,
             time: OnceLock::new(),
             #[cfg(unix)]
             users,
@@ -449,7 +460,8 @@ impl Environment {
     /// the first call unless a test supplied them.
     #[must_use]
     pub fn time(&self) -> &TimeContext {
-        self.time.get_or_init(TimeContext::from_system)
+        self.time
+            .get_or_init(|| TimeContext::from_system_with_locale(self.time_locale_env.as_deref()))
     }
 
     /// Constructs an isolated environment with explicit numeric formatting and
@@ -461,6 +473,7 @@ impl Environment {
 
         Self {
             numeric,
+            time_locale_env: None,
             time: OnceLock::from(time),
             #[cfg(unix)]
             users,
