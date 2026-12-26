@@ -577,84 +577,62 @@ fn is_time_value(value: &str) -> bool {
     TimeArgs::from_str(value, false).is_ok()
 }
 
-#[derive(Default)]
-struct TimeContext {
-    // No explicit layout, -l, or -1. The last of -l and -1 wins.
-    long: Option<bool>,
-    has_path: bool,
-}
-
-impl TimeContext {
-    // Only needed for a separate word that could be a timestamp. Look on
-    // both sides of -t, skipping option values and the program name.
-    fn from_args(args: &[OsString], command: &clap::Command) -> Self {
-        let mut context = Self::default();
-        let mut words = args
-            .iter()
-            .skip(usize::from(!command.is_no_binary_name_set()))
-            .peekable();
-        while let Some(word) = words.next() {
-            let s = word.to_string_lossy();
-            if s == "--" {
-                context.has_path |= words.next().is_some();
-                break;
+/// Whether `-l` / `--long` is the active layout on the command line (last of
+/// `-l` and `-1` wins, skipping option values and the program name).
+fn is_long_view(args: &[OsString], command: &clap::Command) -> bool {
+    let mut long = false;
+    let mut words = args
+        .iter()
+        .skip(usize::from(!command.is_no_binary_name_set()))
+        .peekable();
+    while let Some(word) = words.next() {
+        let s = word.to_string_lossy();
+        if s == "--" {
+            break;
+        }
+        if let Some(flag) = s.strip_prefix("--") {
+            match flag {
+                "long" => long = true,
+                "oneline" => long = false,
+                _ if long_takes_separate_value(command, flag) => {
+                    words.next();
+                }
+                _ => {}
             }
-            if let Some(long) = s.strip_prefix("--") {
-                match long {
-                    "long" => context.long = Some(true),
-                    "oneline" => context.long = Some(false),
-                    _ if long_takes_separate_value(command, long) => {
-                        words.next();
+        } else if let Some(shorts) = s.strip_prefix('-').filter(|v| !v.is_empty()) {
+            let mut chars = shorts.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    'l' => long = true,
+                    '1' => long = false,
+                    't' => {
+                        let rest = chars.as_str();
+                        if rest.is_empty() {
+                            words.next_if(|v| v.to_str().is_some_and(is_time_value));
+                        } else if rest.starts_with('=') || is_time_value(rest) {
+                            break;
+                        }
+                    }
+                    _ if !is_value_free_short(command, c) => {
+                        if chars.as_str().is_empty() {
+                            words.next();
+                        }
+                        break;
                     }
                     _ => {}
                 }
-            } else if let Some(shorts) = s.strip_prefix('-').filter(|v| !v.is_empty()) {
-                let mut chars = shorts.chars();
-                while let Some(c) = chars.next() {
-                    match c {
-                        'l' => context.long = Some(true),
-                        '1' => context.long = Some(false),
-                        't' => {
-                            let rest = chars.as_str();
-                            if rest.is_empty() {
-                                words.next_if(|v| v.to_str().is_some_and(is_time_value));
-                            } else if rest.starts_with('=') || is_time_value(rest) {
-                                break;
-                            }
-                        }
-                        _ if !is_value_free_short(command, c) => {
-                            if chars.as_str().is_empty() {
-                                words.next();
-                            }
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-            } else {
-                context.has_path = true;
             }
         }
-        context
     }
+    long
+}
 
-    fn selects_field(&self, word: &str, standalone: bool) -> bool {
-        // Preserve `-t accessed FILE` and `FILE -t accessed` even if there
-        // is also an entry named `accessed`. Short aliases and grouped -t
-        // must never take an existing path out of a multi-file listing.
-        let full_field =
-            standalone && matches!(word, "modified" | "accessed" | "changed" | "created");
-        match self.long {
-            Some(false) => return false,
-            None if !full_field => return false,
-            Some(true) if full_field && self.has_path => return true,
-            _ => {}
-        }
-
-        // A dangling link is a path too. Leave errors other than a missing
-        // entry to the normal file handling code.
-        std::fs::symlink_metadata(word).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    }
+/// A separate word after `-t` selects a timestamp field only in an explicit
+/// long view and only when no entry (including a dangling symlink) exists with
+/// that name. Leave errors other than `NotFound` to normal file handling.
+fn selects_time_field(long_view: bool, word: &str) -> bool {
+    long_view
+        && std::fs::symlink_metadata(word).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Split a possible sort flag from its neighbours. Attached time values
@@ -681,7 +659,7 @@ where
     T: Into<OsString>,
 {
     let args: Vec<OsString> = itr.into_iter().map(Into::into).collect();
-    let context = std::cell::LazyCell::new(|| TimeContext::from_args(&args, command));
+    let long_view = std::cell::LazyCell::new(|| is_long_view(&args, command));
     let mut normalized = Vec::with_capacity(args.len());
     for (i, arg) in args.iter().enumerate() {
         if arg == "--" {
@@ -693,7 +671,7 @@ where
             if after.is_empty()
                 && let Some(word) = args.get(i + 1).and_then(|v| v.to_str())
                 && is_time_value(word)
-                && context.selects_field(word, before.is_empty())
+                && selects_time_field(*long_view, word)
             {
                 normalized.push(arg.clone());
                 continue;
@@ -1248,12 +1226,20 @@ pub mod test {
             Some(&TimeArgs::Modified)
         );
         assert_eq!(
-            mock_cli(vec!["-t", "modified"]).get_one::<TimeArgs>("time"),
+            mock_cli(vec!["-l", "-t", "modified"]).get_one::<TimeArgs>("time"),
             Some(&TimeArgs::Modified)
         );
         assert_eq!(
-            mock_cli(vec!["-t", "accessed"]).get_one::<TimeArgs>("time"),
+            mock_cli(vec!["-l", "-t", "accessed"]).get_one::<TimeArgs>("time"),
             Some(&TimeArgs::Accessed)
+        );
+        assert_eq!(
+            mock_cli(vec!["-lt", "acc"]).get_one::<TimeArgs>("time"),
+            Some(&TimeArgs::Accessed)
+        );
+        assert_eq!(
+            mock_cli(vec!["-t", "modified"]).get_one::<TimeArgs>("time"),
+            None
         );
     }
 
@@ -1381,7 +1367,7 @@ pub mod test {
 
     #[test]
     fn normalize_args_raw_expansions() {
-        let cmd = get_command();
+        let cmd = get_command().no_binary_name(true);
         assert_eq!(
             normalize_args(vec!["-t"], &cmd),
             vec![OsString::from("--sort=age")]
@@ -1404,7 +1390,28 @@ pub mod test {
         );
         assert_eq!(
             normalize_args(vec!["-t", "modified"], &cmd),
-            vec![OsString::from("-t"), OsString::from("modified")]
+            vec![OsString::from("--sort=age"), OsString::from("modified")]
+        );
+        assert_eq!(
+            normalize_args(vec!["-l", "-t", "modified"], &cmd),
+            vec![
+                OsString::from("-l"),
+                OsString::from("-t"),
+                OsString::from("modified")
+            ]
+        );
+        assert_eq!(
+            normalize_args(vec!["-lt", "acc"], &cmd),
+            vec![OsString::from("-lt"), OsString::from("acc")]
+        );
+        assert_eq!(
+            normalize_args(vec!["lez", "-l", "-t", "modified"], &get_command()),
+            vec![
+                OsString::from("lez"),
+                OsString::from("-l"),
+                OsString::from("-t"),
+                OsString::from("modified")
+            ]
         );
         assert_eq!(
             normalize_args(vec!["-tmodified"], &cmd),

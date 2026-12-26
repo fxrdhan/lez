@@ -402,9 +402,7 @@ These options are available when running with `--long` (`-l`):
 
 : Valid timestamp fields are ‘`modified`’ (aliases: ‘`mod`’, ‘`m`’), ‘`changed`’ (alias: ‘`ch`’), ‘`accessed`’ (alias: ‘`acc`’), and ‘`created`’ (alias: ‘`cr`’).
 
-With `-l` or `--long`, both `lez -lt acc` and `lez -l -t acc` show access times unless a path named `acc` exists. Use `lez -lt=acc` or `lez -l --time acc` to force the field, or `lez -lt -- acc` to force the path.
-
-An existing path takes precedence for short aliases and for any field after grouped flags such as `-lt`. A full field name after a separate `-t` selects the field when another path is present, as in `lez -l -t accessed foo` or `lez -l foo -t accessed`.
+With `-l` or `--long`, a word after `-t` (including grouped flags such as `-lt`) selects that timestamp field unless an entry with that name exists on disk. Use `lez -lt=acc`, `lez -l -t=accessed`, or `lez -l --time acc` to force the field regardless of file names, or `lez -lt -- acc` to force a path.
 
 `--time-style=STYLE`
 : How to format timestamps.

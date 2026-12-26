@@ -140,9 +140,7 @@ Available in every view:
 
 ## Time fields and paths
 
-`lez -lt` lists the most recently modified entries first. With `-l` or `--long`, you can also pass a field after `-t`. For example, `lez -lt acc` and `lez -l -t acc` show access times unless an entry named `acc` exists.
+`lez -lt` lists the most recently modified entries first. With `-l` or `--long`, a word after `-t` (including grouped flags such as `-lt`) selects a timestamp field (`mod`/`m`/`modified`, `acc`/`accessed`, `ch`/`changed`, `cr`/`created`) unless an entry with that name exists on disk.
 
-- To select a field regardless of file names, use `lez -lt=acc` or `lez -l --time acc`.
+- To select a field regardless of file names, use `lez -lt=acc`, `lez -l -t=accessed`, or `lez -l --time acc`.
 - To list a path regardless of whether it exists, use `lez -lt -- acc` or `lez -lt ./acc`.
-
-An existing path wins for short aliases such as `acc` and for any field after grouped flags such as `-lt`. A full field name after a separate `-t` selects the field when another path is present. Both `lez -l -t accessed foo` and `lez -l foo -t accessed` show the access time of `foo`, even if `accessed` exists.

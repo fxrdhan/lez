@@ -19,7 +19,7 @@ SPDX-License-Identifier: EUPL-1.2
 | Area | `eza` v0.23.5 | `lez` | How to migrate |
 | --- | --- | --- | --- |
 | Optional-value flags | `-F always`, `--color always`, `--icons auto` accepted spaces | All 10 optional-value flags require `=` (v0.24.0+, `--probe-empty-dirs` on `dev`) | Write `-F=always`, `--color=always`, `--icons=auto`, `--color-scale=age,size` |
-| `-t` / `-lt` | Always expects a time field (`-lt` alone errors; `-lt acc` selects access time) | Bare `-t`, `-lt`, and `-ltr` sort by modification time like GNU `ls` (v0.24.0+); spaced `-lt acc` / `-l -t acc` works again on `dev` when no file has that name | Keep `-lt` / `-ltr` for sorting; use `-lt=acc` or `--time acc` to force a field, `-lt -- acc` to force a path |
+| `-t` / `-lt` | Always expects a time field (`-lt` alone errors; `-lt acc` selects access time) | Bare `-t`, `-lt`, and `-ltr` sort by modification time like GNU `ls` (v0.24.0+); on `dev`, spaced `-lt <field>` and `-l -t <field>` select a field (short or full name) unless an entry with that name exists on disk | Keep `-lt` / `-ltr` for sorting; use `-lt=acc`, `-l -t=accessed`, or `--time acc` to force a field, `-lt -- acc` to force a path |
 | `-v` | Prints version and exits | Sorts numerically within names like `ls -v` (v0.27.0+) | Use `lez --version` |
 | `--sort=newest` / `oldest` | `new`/`newest` sorted oldest first; `old`/`oldest` sorted newest first | `new`/`newest` sorts newest first; `old`/`oldest` sorts oldest first (v0.24.0+) | Swap if a script relied on `eza`'s inverted order |
 | Piped stdin | Automatically reads filenames from stdin whenever stdin is not a TTY | Reads stdin only when `--stdin` or `--stdin0` is given (v0.24.0+) | Add `--stdin` (or `--stdin0` for NUL-separated input) |
@@ -82,7 +82,7 @@ Passing `--` (for example `lez -F -- always`) forces the word to be treated as a
 
 `lez` treats bare `-t`, `-lt`, and `-ltr` as sorting by modification time (`--sort=age`, newest first; `-r` reverses to oldest first).
 
-With `-l`, spaced timestamp fields such as `-lt acc` and `-l -t acc` work again on `dev` (after v0.32.0) when no file or directory with that name exists. If an entry named `acc` does exist, `lez` lists the entry rather than swallowing it. Use explicit syntax whenever you want no ambiguity:
+With `-l` or `--long`, any spaced timestamp field name (short or full: `mod`/`m`/`modified`, `acc`/`accessed`, `ch`/`changed`, `cr`/`created`) after `-t` or grouped `-lt` selects that field on `dev` (after v0.32.0) unless an entry with that name exists on disk. If an entry with that name does exist, `lez` always lists the entry rather than swallowing it. Use explicit syntax whenever you want no ambiguity:
 
 ```sh
 # Sort by modification time (newest first / oldest first)
@@ -91,6 +91,7 @@ lez -ltr
 
 # Always select a timestamp field even if a file shares that name
 lez -lt=acc foo
+lez -l -t=accessed foo
 lez --time acc foo
 
 # Always treat `acc` as a path

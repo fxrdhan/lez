@@ -84,21 +84,25 @@ fn a_spaced_time_field_works_at_the_end_of_a_short_flag_group() {
 }
 
 #[test]
-fn only_an_explicit_long_view_can_take_a_separate_alias() {
+fn only_an_explicit_long_view_can_take_a_separate_field() {
     let dir = TempTestDir::new("time_layout");
     dir.create_file("-l", b"x");
-    for args in [
-        &["-t", "acc"][..],
-        &["-1t", "acc"],
-        &["-lt", "acc", "-1"],
-        &["-slex", "-t", "acc"],
-        &["-t", "acc", "--", "-l"],
-        &["-lt", "--", "acc"],
+    for (args, missing) in [
+        (&["-t", "acc"][..], "acc"),
+        (&["-t", "accessed"], "accessed"),
+        (&["-1t", "acc"], "acc"),
+        (&["-1t", "accessed"], "accessed"),
+        (&["-lt", "acc", "-1"], "acc"),
+        (&["-lt", "accessed", "-1"], "accessed"),
+        (&["-slex", "-t", "acc"], "acc"),
+        (&["-t", "acc", "--", "-l"], "acc"),
+        (&["-lt", "--", "acc"], "acc"),
+        (&["-lt", "--", "accessed"], "accessed"),
     ] {
         let out = lez_in(dir.path()).args(args).output().expect("run lez");
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("\"acc\""),
+            String::from_utf8_lossy(&out.stderr).contains(&format!("\"{missing}\"")),
             "{args:?}"
         );
     }
@@ -117,15 +121,18 @@ fn a_dangling_link_named_like_an_alias_is_still_a_path() {
 }
 
 #[test]
-fn an_existing_alias_is_a_path_even_in_a_list_of_paths() {
+fn an_existing_field_name_is_a_path_even_in_a_list_of_paths() {
     let dir = TempTestDir::new("time_alias_paths");
     let file = dir.create_file("foo", b"x");
     set_times(&file, at(JAN_2020), at(JUN_2021));
-    for name in ["acc", "mod", "m", "ch", "cr"] {
-        let alias = dir.create_file(name, b"x");
-        set_times(&alias, at(JUN_2021), at(JAN_2020));
+    for name in [
+        "acc", "accessed", "mod", "m", "modified", "ch", "changed", "cr", "created",
+    ] {
+        let entry = dir.create_file(name, b"x");
+        set_times(&entry, at(JUN_2021), at(JAN_2020));
         let first = format!("2021-06-01 12:00 {name}\n");
         assert_eq!(dated_listing(&dir, &["-lt", name]), first);
+        assert_eq!(dated_listing(&dir, &["-l", "-t", name]), first);
         let both = format!("{first}2020-01-01 12:00 foo\n");
         for args in [
             &["-lt", name, "foo"][..],
@@ -136,8 +143,18 @@ fn an_existing_alias_is_a_path_even_in_a_list_of_paths() {
             assert_eq!(dated_listing(&dir, args), both, "{args:?}");
         }
     }
-    for args in [&["-lt=acc", "foo"][..], &["-l", "--time", "acc", "foo"]] {
-        assert_eq!(dated_listing(&dir, args), "2021-06-01 12:00 foo\n");
+    for args in [
+        &["-lt=acc", "foo"][..],
+        &["-lt=accessed", "foo"],
+        &["-l", "-t=accessed", "foo"],
+        &["-l", "--time", "acc", "foo"],
+        &["-l", "--time", "accessed", "foo"],
+    ] {
+        assert_eq!(
+            dated_listing(&dir, args),
+            "2021-06-01 12:00 foo\n",
+            "{args:?}"
+        );
     }
 }
 
@@ -173,14 +190,16 @@ fn every_spelling_of_a_time_field_shows_it() {
     }
 }
 
-/// With another path, a full name after standalone `-t` selects a field.
-/// This must work on either side of the path.
+/// An existing file or directory named like a time field (short or full) is
+/// treated as a path rather than silently dropped from a listing.
 #[test]
 fn a_file_named_like_a_time_field() {
     let dir = TempTestDir::new("time_named");
     for name in ["mod", "modified", "other_file.txt"] {
         dir.create_file(name, b"x");
     }
+    let modified = dir.path().join("modified");
+    set_times(&modified, at(JUN_2021), at(JAN_2020));
     let other = dir.path().join("other_file.txt");
     set_times(&other, at(JAN_2020), at(JUN_2021));
     let run = |args: &[&str]| success_stdout(lez_in(dir.path()).args(args));
@@ -189,7 +208,7 @@ fn a_file_named_like_a_time_field() {
     assert_eq!(run(&["-t", "mod"]), "mod\n");
     assert_eq!(
         rows(&dir, &["-t", "modified", "other_file.txt"]),
-        "2020-01-01 12:00 other_file.txt\n"
+        "2021-06-01 12:00 modified\n2020-01-01 12:00 other_file.txt\n"
     );
     assert_eq!(run(&["-t", "modified"]), "modified\n");
     let accessed = dir.create_file("accessed", b"x");
@@ -198,7 +217,10 @@ fn a_file_named_like_a_time_field() {
         ["-t", "accessed", "other_file.txt"],
         ["other_file.txt", "-t", "accessed"],
     ] {
-        assert_eq!(rows(&dir, &args), "2021-06-01 12:00 other_file.txt\n");
+        assert_eq!(
+            rows(&dir, &args),
+            "2021-06-01 12:00 accessed\n2020-01-01 12:00 other_file.txt\n"
+        );
     }
     // Option values on either side are not additional paths.
     for args in [
